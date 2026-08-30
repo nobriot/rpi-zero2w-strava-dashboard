@@ -27,9 +27,14 @@ pub struct GoalConfig {
 pub struct DisplayConfig {
   /// Ordered sport goals (1-3). Controls which progress bars appear and their
   /// order. First goal is always full-width; with 3 goals, 2nd and 3rd share
-  /// a row.
+  /// a row. With exactly 2 goals, see `goals_side_by_side`.
   #[serde(default = "default_goals")]
   pub goals: Vec<GoalConfig>,
+
+  /// When exactly 2 goals are configured, show them side-by-side on one
+  /// row (half-width each) instead of stacked full-width. Default: false.
+  #[serde(default)]
+  pub goals_side_by_side: bool,
 
   /// Thickness of the polyline drawn for the last activity, in pixels
   /// (default: 4).
@@ -43,6 +48,12 @@ pub struct DisplayConfig {
   /// Whether to show the LONGEST / FASTEST section (default: true).
   #[serde(default = "default_show_longest_fastest")]
   pub show_longest_fastest: bool,
+
+  /// Restrict the LONGEST rows to these sports (e.g. `["run", "ride"]` to
+  /// skip swim). Does not affect goal bars or the FASTEST section.
+  /// Default: unset, all sports with activity shown.
+  #[serde(default)]
+  pub longest_sports: Option<Vec<SportType>>,
 
   /// Rotate the image 180 degrees. Useful when the display is mounted
   /// upside-down in a stand. Default: true.
@@ -97,9 +108,11 @@ fn default_goals() -> Vec<GoalConfig> {
 impl Default for DisplayConfig {
   fn default() -> Self {
     Self { goals:                default_goals(),
+           goals_side_by_side:   false,
            polyline_thickness:   default_polyline_thickness(),
            show_totals:          default_show_totals(),
            show_longest_fastest: default_show_longest_fastest(),
+           longest_sports:       None,
            flip:                 default_flip(),
            debug:                false,
            orientation:          Orientation::default(),

@@ -5,7 +5,7 @@ use crate::format::{
 use crate::icons;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use chrono::{Datelike, Utc};
-use common::{BatteryStatus, DashboardStats, SportType};
+use common::{BatteryStatus, DashboardStats, SportSummary, SportType};
 use image::{Rgb, RgbImage};
 use imageproc::drawing::{draw_filled_rect_mut, draw_text_mut};
 use imageproc::rect::Rect;
@@ -151,25 +151,27 @@ impl Layout {
              show_totals: bool,
              show_longest_fastest: bool,
              orientation: Orientation,
+             goals_side_by_side: bool,
+             longest_sports: Option<&[SportType]>,
              c: Canvas,
              s: Scale)
              -> Self {
-    let n_lf = count_longest_fastest_entries(stats) as i32;
+    let n_lf = count_longest_fastest_entries(stats, longest_sports) as i32;
 
-    // Portrait: all bars stacked; landscape: 2nd+3rd share a row
-    let n_bar_rows = match orientation {
-      Orientation::Landscape => n_goals.min(2) as i32,
-      Orientation::Portrait => n_goals as i32,
-    };
+    // Portrait: all bars stacked; landscape: 2nd+3rd share a row (unless
+    // exactly 2 goals with goals_side_by_side, then they share a row too)
+    let n_bar_rows = goal_bar_rows(orientation, n_goals, goals_side_by_side);
 
-    // Portrait: longest/fastest are stacked (both columns), so double the entries
+    // Portrait: longest/fastest are stacked (both columns), so double the
+    // entries
     let lf_rows = match orientation {
       Orientation::Landscape => n_lf,
       Orientation::Portrait => {
+        let sports = visible_longest_sports(stats, longest_sports);
         let longest = if stats.show_all_sports {
-          stats.sports.len()
+          sports.len()
         } else {
-          stats.sports.iter().filter(|sp| sp.longest.is_some()).count()
+          sports.iter().filter(|sp| sp.longest.is_some()).count()
         };
         let fastest = stats.run_race_bests.len();
         (longest + fastest) as i32
@@ -196,11 +198,25 @@ impl Layout {
   }
 }
 
-fn count_longest_fastest_entries(stats: &DashboardStats) -> usize {
+/// Sports to show in the LONGEST section, filtered by `config.longest_sports`
+/// (unset means all sports with activity are shown, the previous behavior).
+fn visible_longest_sports<'a>(stats: &'a DashboardStats,
+                              longest_sports: Option<&[SportType]>)
+                              -> Vec<&'a SportSummary> {
+  stats.sports
+       .iter()
+       .filter(|sp| longest_sports.is_none_or(|list| list.contains(&sp.sport)))
+       .collect()
+}
+
+fn count_longest_fastest_entries(stats: &DashboardStats,
+                                 longest_sports: Option<&[SportType]>)
+                                 -> usize {
+  let sports = visible_longest_sports(stats, longest_sports);
   let longest_count = if stats.show_all_sports {
-    stats.sports.len()
+    sports.len()
   } else {
-    stats.sports.iter().filter(|s| s.longest.is_some()).count()
+    sports.iter().filter(|s| s.longest.is_some()).count()
   };
   // Fastest: always 3 race buckets (5K, 10K, HM)
   let fastest_count = stats.run_race_bests.len();
@@ -235,6 +251,8 @@ pub fn render_dashboard(stats: &DashboardStats,
                                config.show_totals,
                                config.show_longest_fastest,
                                config.orientation,
+                               config.goals_side_by_side,
+                               config.longest_sports.as_deref(),
                                c,
                                s);
 
@@ -256,6 +274,7 @@ pub fn render_dashboard(stats: &DashboardStats,
                          &layout,
                          c,
                          config.orientation,
+                         config.longest_sports.as_deref(),
                          s)
   } else {
     y
@@ -544,8 +563,26 @@ fn draw_avatar(img: &mut RgbImage, avatar_bytes: &[u8], s: Scale) {
 // With 3 goals, the 2nd and 3rd share a row as half-width bars:
 //   [icon] RIDE 3456km  85 rides 🏁5000km  [icon] SWIM 28km 12 swims 🏁30km
 //   [========= bar =========]               [========= bar =========]
+//
+// With exactly 2 goals and `goals_side_by_side = true`, both bars share a
+// single row the same way (regardless of orientation).
 
 const HALF_BAR_GAP: u32 = 16;
+
+/// Number of rows the goal bars occupy, given orientation, goal count, and
+/// whether a 2-goal pair should be drawn side-by-side. Shared by
+/// `Layout::compute` and `draw_sport_bars` so row-count budgeting and actual
+/// drawing stay in sync.
+fn goal_bar_rows(orientation: Orientation, n_goals: usize, side_by_side: bool) -> i32 {
+  if n_goals == 2 && side_by_side {
+    1
+  } else {
+    match orientation {
+      Orientation::Landscape => n_goals.min(2) as i32,
+      Orientation::Portrait => n_goals as i32,
+    }
+  }
+}
 
 fn draw_sport_bars(img: &mut RgbImage,
                    font: &FontRef,
@@ -567,8 +604,46 @@ fn draw_sport_bars(img: &mut RgbImage,
 
   let is_portrait = config.orientation == Orientation::Portrait;
 
-  // Portrait: all bars stacked as compact (no sport label)
-  if is_portrait || goals.len() <= 2 {
+  if goals.len() == 2 && config.goals_side_by_side {
+    // 2 goals, side-by-side: both half-width on one row
+    let half_w = (full_w - s.u(HALF_BAR_GAP)) / 2;
+    let right_x = s.i(MARGIN) + half_w as i32 + s.u(HALF_BAR_GAP) as i32;
+
+    draw_goal_bar(img,
+                  font,
+                  font_bold,
+                  font_symbol,
+                  stats,
+                  &goals[0],
+                  layout,
+                  s.i(MARGIN),
+                  half_w,
+                  s.f(18.0),
+                  s.f(16.0),
+                  s.f(16.0),
+                  s.f(22.0),
+                  false,
+                  y,
+                  s);
+    draw_goal_bar(img,
+                  font,
+                  font_bold,
+                  font_symbol,
+                  stats,
+                  &goals[1],
+                  layout,
+                  right_x,
+                  half_w,
+                  s.f(18.0),
+                  s.f(16.0),
+                  s.f(16.0),
+                  s.f(22.0),
+                  false,
+                  y,
+                  s);
+    y += layout.bar_section_h;
+  } else if is_portrait || goals.len() <= 2 {
+    // Portrait: all bars stacked as compact (no sport label)
     let show_label = !is_portrait;
     for goal_cfg in goals {
       draw_goal_bar(img,
@@ -838,6 +913,7 @@ fn draw_longest_entries(img: &mut RgbImage,
                         x: i32,
                         mut y: i32,
                         right_edge: i32,
+                        longest_sports: Option<&[SportType]>,
                         s: Scale)
                         -> i32 {
   let detail_sz = PxScale::from(layout.lf_detail_font);
@@ -846,6 +922,8 @@ fn draw_longest_entries(img: &mut RgbImage,
   let sep = "  ·  ";
   let sep_w = measure_text_width(font_bold, detail_sz, sep) as i32;
 
+  let sports = visible_longest_sports(stats, longest_sports);
+
   // Pre-compute column widths from the actual rendered values. Time is
   // split into an "Xh " sub-column (right-aligned, zero-width when no
   // row has hours) and a "MMm SSs" sub-column (left-aligned) so the
@@ -853,7 +931,7 @@ fn draw_longest_entries(img: &mut RgbImage,
   // hours -- proportional fonts collapse the leading-blank padding from
   // `fmt_duration_short`, which is why a single-string render misaligns.
   let longests: Vec<&common::ActivityHighlight> =
-    stats.sports.iter().filter_map(|sp| sp.longest.as_ref()).collect();
+    sports.iter().filter_map(|sp| sp.longest.as_ref()).collect();
   let dist_col_w =
     longests.iter()
             .map(|l| {
@@ -891,7 +969,7 @@ fn draw_longest_entries(img: &mut RgbImage,
             .map(|l| first_ink_offset(font_bold, detail_sz, &fmt_distance_km(l.distance_km)))
             .fold(f32::INFINITY, f32::min);
 
-  for sp in &stats.sports {
+  for sp in &sports {
     let is_mtb = sp.longest.as_ref().is_some_and(|l| l.is_mtb);
     icons::draw_sport_icon(img, (x + s.i(4)) as u32, y as u32, sp.sport, is_mtb, BLACK, s.factor());
     if let Some(ref longest) = sp.longest {
@@ -1036,6 +1114,7 @@ fn draw_longest_fastest(img: &mut RgbImage,
                         layout: &Layout,
                         c: Canvas,
                         orientation: Orientation,
+                        longest_sports: Option<&[SportType]>,
                         s: Scale)
                         -> i32 {
   let content_w = (s.u(c.w) as i32 - 2 * s.i(MARGIN)) as u32;
@@ -1071,6 +1150,7 @@ fn draw_longest_fastest(img: &mut RgbImage,
                                         s.i(MARGIN),
                                         y + s.i(26),
                                         divider_x - s.i(12),
+                                        longest_sports,
                                         s);
 
       // Right: FASTEST
@@ -1122,6 +1202,7 @@ fn draw_longest_fastest(img: &mut RgbImage,
                                    s.i(MARGIN),
                                    y + s.i(26),
                                    full_right,
+                                   longest_sports,
                                    s);
 
       // Separator before FASTEST

@@ -224,7 +224,8 @@ mod tests {
   fn most_recent_preserves_root() {
     let root = PathBuf::from("/tmp/cache-test-root");
     let c0 = at(&root);
-    // Manually craft a "selected" cache as if returned by most_recent_athlete_cache
+    // Manually craft a "selected" cache as if returned by
+    // most_recent_athlete_cache
     let scoped = Cache { root:            c0.root.clone(),
                          dir:             root.join("999"),
                          default_max_age: c0.default_max_age, };

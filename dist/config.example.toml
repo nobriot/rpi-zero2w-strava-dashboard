@@ -23,6 +23,11 @@ show_totals = false
 # Set to false to hide it and give more space to other sections. Default: true.
 show_longest_fastest = true
 
+# Restrict the LONGEST rows to these sports, e.g. ["run", "ride"] to skip
+# swim. Does not affect goal bars or the FASTEST section.
+# Default: unset (all sports with activity are shown).
+# longest_sports = ["run", "ride"]
+
 # Rotate the image 180 degrees for use in a stand. Default: true.
 # Set to false if the display is mounted right-side up.
 flip = true
@@ -53,6 +58,11 @@ polyline_thickness = 4
 # Optional: longest_by = "distance" (default) or "time" -- controls whether
 # the "longest" activity highlight is ranked by distance or moving time.
 # Default: run 500km, ride 5000km, swim 30km.
+
+# When exactly 2 goals are configured, show them side-by-side on one row
+# (half-width each) instead of stacked full-width. Useful in portrait mode
+# to save vertical space. Default: false.
+# goals_side_by_side = false
 
 [[display.goals]]
 sport = "ride"

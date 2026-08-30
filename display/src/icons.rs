@@ -34,7 +34,11 @@ fn rasterize_svg(svg_str: &str, size: u32, color: Rgb<u8>) -> Option<RgbaImage> 
 
   // Convert from premultiplied to straight alpha
   let mut data = pixmap.take();
-  for chunk in data.chunks_exact_mut(4) {
+  let (chunks, r) = data.as_chunks_mut::<4>();
+  if !r.is_empty() {
+    log::warn!("Could not chunk the pixmap exactly. Remainder {r:?}");
+  }
+  for chunk in chunks {
     let a = chunk[3] as f32 / 255.0;
     if a > 0.0 {
       chunk[0] = (chunk[0] as f32 / a).min(255.0) as u8;

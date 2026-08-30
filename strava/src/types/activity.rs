@@ -262,8 +262,8 @@ mod tests {
 
   #[test]
   fn test_decode_polyline() {
-    // Standard Google example: encodes (38.5, -120.2), (40.7, -120.95), (43.252,
-    // -126.453)
+    // Standard Google example: encodes (38.5, -120.2), (40.7, -120.95),
+    // (43.252, -126.453)
     let points = decode_polyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@");
     assert_eq!(points.len(), 3);
     assert!((points[0].0 - 38.5).abs() < 0.001);

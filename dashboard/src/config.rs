@@ -220,7 +220,8 @@ impl Config {
     let path = Self::config_path();
 
     if !path.exists() {
-      // No config file yet — return defaults so the interactive setup can fill it in
+      // No config file yet — return defaults so the interactive setup can fill
+      // it in
       log::info!("No config file found, using defaults for interactive setup");
       return Ok(Self { strava:  strava::config::StravaConfig::default(),
                        display: display::config::DisplayConfig::default(),
