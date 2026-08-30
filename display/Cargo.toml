@@ -11,9 +11,9 @@ imageproc = "0.26"
 ab_glyph = "0.2"
 chrono = "0.4"
 rppal = { version = "0.22", features = ["hal"] }
-log = "0.4.29"
+log = "0.4.34"
 serde = { version = "1.0", features = ["derive"] }
-thiserror = "2.0.18"
+thiserror = "2.0.20"
 resvg = { version = "0.47", default-features = false }
 
 [dev-dependencies]
