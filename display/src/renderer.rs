@@ -1331,47 +1331,62 @@ fn draw_last_activity(img: &mut RgbImage,
 
     let show_kudos = !config.show_totals && stats.total_kudos > 0;
 
+    // Vertical extent: above kudos baseline (if shown) with a small gap,
+    // otherwise let it run to the page bottom.
+    let kudos_top = s.u(c.h) - s.u(MARGIN as u32);
+    let max_bottom = if show_kudos { kudos_top.saturating_sub(s.u(4)) } else { page_bottom };
+
+    let route = compute_route_bounds(&stats.last_activity_polyline);
+
     let bounds = if config.orientation == Orientation::Portrait {
       // Portrait: polyline below text, full width minus the battery column
       // if extending past the battery top.
       let px = s.u(MARGIN as u32);
       let py = (y + s.i(84)) as u32;
-      // Vertical extent: above kudos baseline (if shown) with a small gap,
-      // otherwise let it run to the page bottom.
-      let kudos_top = s.u(c.h) - s.u(MARGIN as u32);
-      let max_bottom = if show_kudos { kudos_top.saturating_sub(s.u(4)) } else { page_bottom };
-      let ph = max_bottom.saturating_sub(py);
-      // If the polyline extends down into the battery vertical band, trim
-      // its width on the right so it doesn't overlap.
-      let bat_x = s.u(c.w) - bat_w;
-      let bat_top = s.u(c.h) - bat_h;
-      let pw = if py + ph > bat_top {
-        bat_x.saturating_sub(px)
-      } else {
-        canvas_right.saturating_sub(px)
-      };
-      PolylineBounds { x: px, y: py, w: pw, h: ph }
+      trimmed_bounds(px, py, max_bottom, bat_w, bat_h, s.u(c.w), s.u(c.h), canvas_right)
     } else {
-      // Landscape: polyline right of text, extending down to the page edge
-      // (kudos sits in the bottom-left, no horizontal overlap).
+      // Landscape: pick whichever of two boxes lets the route render
+      // larger -- the column right of the text (good for tall/narrow
+      // routes), or the portrait-style full-width band below the text
+      // (good for wide/flat routes, which the column shape wastes space
+      // on since the route is then squeezed to a thin strip).
       let line1_w = measure_text_width(font_bold, s.px(MAIN_FONT_SZ), &line1) as i32;
       let line2_w = measure_text_width(font, s.px(SECONDARY_FONT_SZ), &line2) as i32;
       let text_right = line1_x + s.u(ICON_SZ) as i32 + s.i(6) + line1_w.max(line2_w);
-      let px = (text_right + s.i(8)) as u32;
-      let py = y as u32;
-      let bat_x = s.u(c.w) - bat_w;
-      let bat_top = s.u(c.h) - bat_h;
-      let ph = page_bottom.saturating_sub(py);
-      // Trim width to clear the battery column if the box reaches it.
-      let pw = if py + ph > bat_top {
-        bat_x.saturating_sub(px)
-      } else {
-        canvas_right.saturating_sub(px)
-      };
-      PolylineBounds { x: px, y: py, w: pw, h: ph }
+      let column = trimmed_bounds((text_right + s.i(8)) as u32,
+                                  y as u32,
+                                  page_bottom,
+                                  bat_w,
+                                  bat_h,
+                                  s.u(c.w),
+                                  s.u(c.h),
+                                  canvas_right);
+      let band = trimmed_bounds(s.u(MARGIN as u32),
+                                (y + s.i(84)) as u32,
+                                max_bottom,
+                                bat_w,
+                                bat_h,
+                                s.u(c.w),
+                                s.u(c.h),
+                                canvas_right);
+      match &route {
+        Some(r) => {
+          let (cw, ch, ..) = fit_into(r.aspect, column.w, column.h);
+          let (bw, bh, ..) = fit_into(r.aspect, band.w, band.h);
+          if bw * bh > cw * ch { band } else { column }
+        },
+        None => column,
+      }
     };
 
-    draw_polyline(img, &stats.last_activity_polyline, bounds, config.polyline_thickness, s);
+    if let Some(route) = route {
+      draw_polyline(img,
+                    &stats.last_activity_polyline,
+                    &route,
+                    bounds,
+                    config.polyline_thickness,
+                    s);
+    }
   }
 
   // Total kudos -- bottom-left corner (only when TOTALS section is hidden)
@@ -1392,15 +1407,22 @@ struct PolylineBounds {
   h: u32,
 }
 
-fn draw_polyline(img: &mut RgbImage,
-                 points: &[(f64, f64)],
-                 bounds: PolylineBounds,
-                 thickness: u32,
-                 s: Scale) {
-  if points.is_empty() || bounds.w < s.u(20) || bounds.h < s.u(20) {
-    return;
-  }
+/// Bounding box + aspect ratio of a route, in raw lat/lon space.
+struct RouteBounds {
+  min_lat:   f64,
+  min_lon:   f64,
+  lat_range: f64,
+  lon_range: f64,
+  /// Longitude range (cos-lat corrected) / latitude range. One degree of
+  /// longitude shrinks with latitude as cos(lat); without this correction
+  /// routes at non-equatorial latitudes get stretched horizontally.
+  aspect:    f64,
+}
 
+fn compute_route_bounds(points: &[(f64, f64)]) -> Option<RouteBounds> {
+  if points.is_empty() {
+    return None;
+  }
   let (mut min_lat, mut max_lat) = (f64::MAX, f64::MIN);
   let (mut min_lon, mut max_lon) = (f64::MAX, f64::MIN);
   for &(lat, lon) in points {
@@ -1409,37 +1431,77 @@ fn draw_polyline(img: &mut RgbImage,
     min_lon = min_lon.min(lon);
     max_lon = max_lon.max(lon);
   }
-
   let lat_range = (max_lat - min_lat).max(1e-6);
   let lon_range = (max_lon - min_lon).max(1e-6);
-
-  // One degree of longitude shrinks with latitude as cos(lat); without this
-  // correction routes at non-equatorial latitudes get stretched horizontally.
   let cos_lat = (((min_lat + max_lat) * 0.5).to_radians()).cos().max(0.01);
-  let lon_range_display = lon_range * cos_lat;
+  Some(RouteBounds { min_lat,
+                     min_lon,
+                     lat_range,
+                     lon_range,
+                     aspect: (lon_range * cos_lat) / lat_range })
+}
 
-  let route_aspect = lon_range_display / lat_range;
-  let area_aspect = bounds.w as f64 / bounds.h as f64;
-
-  let (draw_w, draw_h, off_x, off_y) = if route_aspect > area_aspect {
-    let dw = bounds.w as f64;
-    let dh = dw / route_aspect;
-    (dw, dh, 0.0, (bounds.h as f64 - dh) / 2.0)
+/// Aspect-preserving fit of an `aspect`-shaped route into a `box_w` x
+/// `box_h` box. Returns (draw_w, draw_h, off_x, off_y).
+fn fit_into(aspect: f64, box_w: u32, box_h: u32) -> (f64, f64, f64, f64) {
+  let area_aspect = box_w as f64 / box_h.max(1) as f64;
+  if aspect > area_aspect {
+    let dw = box_w as f64;
+    let dh = dw / aspect;
+    (dw, dh, 0.0, (box_h as f64 - dh) / 2.0)
   } else {
-    let dh = bounds.h as f64;
-    let dw = dh * route_aspect;
-    (dw, dh, (bounds.w as f64 - dw) / 2.0, 0.0)
+    let dh = box_h as f64;
+    let dw = dh * aspect;
+    (dw, dh, (box_w as f64 - dw) / 2.0, 0.0)
+  }
+}
+
+/// A box anchored at (px, py), extending down to `max_bottom` and right to
+/// `canvas_right`, trimmed to clear the bottom-right battery/label column
+/// if it would otherwise overlap it.
+fn trimmed_bounds(px: u32,
+                  py: u32,
+                  max_bottom: u32,
+                  bat_w: u32,
+                  bat_h: u32,
+                  canvas_w: u32,
+                  canvas_h: u32,
+                  canvas_right: u32)
+                  -> PolylineBounds {
+  let ph = max_bottom.saturating_sub(py);
+  let bat_x = canvas_w - bat_w;
+  let bat_top = canvas_h - bat_h;
+  let pw = if py + ph > bat_top {
+    bat_x.saturating_sub(px)
+  } else {
+    canvas_right.saturating_sub(px)
   };
+  PolylineBounds { x: px, y: py, w: pw, h: ph }
+}
+
+fn draw_polyline(img: &mut RgbImage,
+                 points: &[(f64, f64)],
+                 route: &RouteBounds,
+                 bounds: PolylineBounds,
+                 thickness: u32,
+                 s: Scale) {
+  if bounds.w < s.u(20) || bounds.h < s.u(20) {
+    return;
+  }
+
+  let (draw_w, draw_h, off_x, off_y) = fit_into(route.aspect, bounds.w, bounds.h);
 
   let radius = (s.u(thickness.max(1)) as f32) / 2.0;
 
   let px_points: Vec<(f32, f32)> =
     points.iter()
           .map(|&(lat, lon)| {
-            let x = bounds.x as f32 + off_x as f32 + ((lon - min_lon) / lon_range * draw_w) as f32;
+            let x = bounds.x as f32
+                    + off_x as f32
+                    + ((lon - route.min_lon) / route.lon_range * draw_w) as f32;
             let y = bounds.y as f32
                     + off_y as f32
-                    + ((1.0 - (lat - min_lat) / lat_range) * draw_h) as f32;
+                    + ((1.0 - (lat - route.min_lat) / route.lat_range) * draw_h) as f32;
             (x, y)
           })
           .collect();
