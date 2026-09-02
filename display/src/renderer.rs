@@ -10,9 +10,6 @@ use image::{Rgb, RgbImage};
 use imageproc::drawing::{draw_filled_rect_mut, draw_text_mut};
 use imageproc::rect::Rect;
 
-const LANDSCAPE_W: u32 = 800;
-const LANDSCAPE_H: u32 = 480;
-
 /// Canvas dimensions, derived from the orientation config.
 #[derive(Clone, Copy)]
 struct Canvas {
@@ -21,10 +18,15 @@ struct Canvas {
 }
 
 impl Canvas {
+  const LANDSCAPE_H: u32 = 480;
+  const LANDSCAPE_W: u32 = 800;
+
   fn from_orientation(o: Orientation) -> Self {
     match o {
-      Orientation::Landscape => Canvas { w: LANDSCAPE_W, h: LANDSCAPE_H },
-      Orientation::Portrait => Canvas { w: LANDSCAPE_H, h: LANDSCAPE_W },
+      Orientation::Landscape => Canvas { w: Self::LANDSCAPE_W,
+                                         h: Self::LANDSCAPE_H, },
+      Orientation::Portrait => Canvas { w: Self::LANDSCAPE_H,
+                                        h: Self::LANDSCAPE_W, },
     }
   }
 }

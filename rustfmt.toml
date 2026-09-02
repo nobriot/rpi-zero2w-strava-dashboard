@@ -27,4 +27,3 @@ overflow_delimited_expr = true
 format_code_in_doc_comments = true
 
 unstable_features = true
-
