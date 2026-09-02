@@ -52,6 +52,11 @@ const ICON_SZ: u32 = icons::SIZE;
 const DIVIDER_THICKNESS: u32 = 1;
 const BAR_BORDER_THICKNESS: u32 = 1;
 
+/// Small breathing-room margin applied on the left and right sides of the
+/// last-activity polyline's drawing area, so it stays clear of the text
+/// it's next to or the canvas edge.
+const POLYLINE_MARGIN: i32 = 8;
+
 // Text style hierarchy
 const TITLE_COLOR: Rgb<u8> = RED;
 /// Fraction of the available horizontal space we let an activity-name line
@@ -1322,64 +1327,31 @@ fn draw_last_activity(img: &mut RgbImage,
                   font,
                   &line2);
 
-    // Bottom-right is reserved for the battery / sync / label stack. Keep
-    // padding minimal so the polyline can claim as much space as possible.
+    // Bottom-right is reserved for the battery / sync / label stack.
     let bat_w = group.width + s.u(2);
     let bat_h = group.height;
     let canvas_right = s.u(c.w) - s.u(MARGIN as u32);
-    let page_bottom = s.u(c.h) - s.u(4);
 
-    let show_kudos = !config.show_totals && stats.total_kudos > 0;
-
-    // Vertical extent: above kudos baseline (if shown) with a small gap,
-    // otherwise let it run to the page bottom.
-    let kudos_top = s.u(c.h) - s.u(MARGIN as u32);
-    let max_bottom = if show_kudos { kudos_top.saturating_sub(s.u(4)) } else { page_bottom };
+    // The polyline may render above/behind the activity text (a thin red
+    // line over black text stays readable), but never above the
+    // "LAST ACTIVITY" title itself, and never below the top of the reserved
+    // bottom margin row (where the kudos total sits, if shown).
+    let title_bottom = (y + s.i(30)) as u32;
+    let page_bottom = s.u(c.h) - s.u(MARGIN as u32);
 
     let route = compute_route_bounds(&stats.last_activity_polyline);
 
-    let bounds = if config.orientation == Orientation::Portrait {
-      // Portrait: polyline below text, full width minus the battery column
-      // if extending past the battery top.
-      let px = s.u(MARGIN as u32);
-      let py = (y + s.i(84)) as u32;
-      trimmed_bounds(px, py, max_bottom, bat_w, bat_h, s.u(c.w), s.u(c.h), canvas_right)
-    } else {
-      // Landscape: pick whichever of two boxes lets the route render
-      // larger -- the column right of the text (good for tall/narrow
-      // routes), or the portrait-style full-width band below the text
-      // (good for wide/flat routes, which the column shape wastes space
-      // on since the route is then squeezed to a thin strip).
-      let line1_w = measure_text_width(font_bold, s.px(MAIN_FONT_SZ), &line1) as i32;
-      let line2_w = measure_text_width(font, s.px(SECONDARY_FONT_SZ), &line2) as i32;
-      let text_right = line1_x + s.u(ICON_SZ) as i32 + s.i(6) + line1_w.max(line2_w);
-      let column = trimmed_bounds((text_right + s.i(8)) as u32,
-                                  y as u32,
-                                  page_bottom,
-                                  bat_w,
-                                  bat_h,
-                                  s.u(c.w),
-                                  s.u(c.h),
-                                  canvas_right);
-      let band = trimmed_bounds(s.u(MARGIN as u32),
-                                (y + s.i(84)) as u32,
-                                max_bottom,
+    let bounds = trimmed_bounds(s.u(MARGIN as u32),
+                                title_bottom,
+                                page_bottom,
                                 bat_w,
                                 bat_h,
                                 s.u(c.w),
                                 s.u(c.h),
                                 canvas_right);
-      match &route {
-        Some(r) => {
-          let (cw, ch, ..) = fit_into(r.aspect, column.w, column.h);
-          let (bw, bh, ..) = fit_into(r.aspect, band.w, band.h);
-          if bw * bh > cw * ch { band } else { column }
-        },
-        None => column,
-      }
-    };
 
     if let Some(route) = route {
+      let bounds = add_margins(bounds, s.u(POLYLINE_MARGIN as u32));
       draw_polyline(img,
                     &stats.last_activity_polyline,
                     &route,
@@ -1477,6 +1449,18 @@ fn trimmed_bounds(px: u32,
     canvas_right.saturating_sub(px)
   };
   PolylineBounds { x: px, y: py, w: pw, h: ph }
+}
+
+/// Makes sure that the box is not too close to any edge
+/// doesn't touch the text/canvas edge it's flush against. The top and
+/// bottom are already exact boundaries (text bottom, kudos row top) that
+/// shouldn't be padded further, or tall/narrow routes lose real space to
+/// nothing but whitespace.
+fn add_margins(b: PolylineBounds, margin: u32) -> PolylineBounds {
+  PolylineBounds { x: b.x.max(margin),
+                   y: b.y,
+                   w: b.w.saturating_sub(2 * margin),
+                   h: b.h, }
 }
 
 fn draw_polyline(img: &mut RgbImage,
