@@ -57,6 +57,11 @@ const BAR_BORDER_THICKNESS: u32 = 1;
 /// it's next to or the canvas edge.
 const POLYLINE_MARGIN: i32 = 8;
 
+/// Below this longitude/latitude aspect ratio, a route is considered
+/// "mostly high" (taller than wide) and gets a tall column box instead of
+/// a wide band, in landscape mode.
+const TALL_ROUTE_ASPECT: f64 = 0.85;
+
 // Text style hierarchy
 const TITLE_COLOR: Rgb<u8> = RED;
 /// Fraction of the available horizontal space we let an activity-name line
@@ -1332,26 +1337,41 @@ fn draw_last_activity(img: &mut RgbImage,
     let bat_h = group.height;
     let canvas_right = s.u(c.w) - s.u(MARGIN as u32);
 
-    // The polyline may render above/behind the activity text (a thin red
-    // line over black text stays readable), but never above the
-    // "LAST ACTIVITY" title itself, and never below the top of the reserved
-    // bottom margin row (where the kudos total sits, if shown).
-    let title_bottom = (y + s.i(30)) as u32;
+    // The polyline never overlaps the activity text. In landscape mode, a
+    // tall/narrow route instead gets a column on the right half of the
+    // screen (clear of the text, which lives in the left half), starting
+    // from the section's top divider so it has more vertical room.
+    let text_bottom = (y + s.i(84)) as u32;
     let page_bottom = s.u(c.h) - s.u(MARGIN as u32);
 
     let route = compute_route_bounds(&stats.last_activity_polyline);
 
-    let bounds = trimmed_bounds(s.u(MARGIN as u32),
-                                title_bottom,
-                                page_bottom,
-                                bat_w,
-                                bat_h,
-                                s.u(c.w),
-                                s.u(c.h),
-                                canvas_right);
+    let bounds = match (config.orientation, &route) {
+      (Orientation::Landscape, Some(r)) if r.aspect < TALL_ROUTE_ASPECT => {
+        let mid_x = s.u(c.w) / 2;
+        trimmed_bounds(mid_x,
+                       (sep_y + s.i(POLYLINE_MARGIN)) as u32,
+                       page_bottom,
+                       bat_w,
+                       bat_h,
+                       s.u(c.w),
+                       s.u(c.h),
+                       canvas_right)
+      },
+      _ => {
+        let b = trimmed_bounds(s.u(MARGIN as u32),
+                               text_bottom,
+                               page_bottom,
+                               bat_w,
+                               bat_h,
+                               s.u(c.w),
+                               s.u(c.h),
+                               canvas_right);
+        add_margins(b, s.u(POLYLINE_MARGIN as u32))
+      },
+    };
 
     if let Some(route) = route {
-      let bounds = add_margins(bounds, s.u(POLYLINE_MARGIN as u32));
       draw_polyline(img,
                     &stats.last_activity_polyline,
                     &route,
