@@ -79,10 +79,13 @@ fn try_fresh_cache(client_id: &str,
   let firstname = athlete.firstname.as_deref().unwrap_or("Athlete");
   log::info!("All cache fresh: athlete={}, activities={}", firstname, activities.len());
 
-  let dashboard =
-    strava::stats::compute(&stats, &activities, firstname, show_all_sports, year, |sport| {
-      display_cfg.longest_by_for(sport)
-    });
+  let dashboard = strava::stats::compute(&stats,
+                                         &activities,
+                                         firstname,
+                                         show_all_sports,
+                                         year,
+                                         display_cfg.require_last_activity_polyline,
+                                         |sport| display_cfg.longest_by_for(sport));
 
   Some(Fetched { stats: dashboard,
                  avatar,
@@ -139,6 +142,7 @@ fn fetch_online(config: &mut Config,
                                          athlete.firstname.as_deref().unwrap_or("Athlete"),
                                          show_all_sports,
                                          year,
+                                         display_cfg.require_last_activity_polyline,
                                          |sport| display_cfg.longest_by_for(sport));
 
   Ok((dashboard, avatar))
@@ -176,10 +180,13 @@ fn fetch_from_stale_cache(client_id: &str,
 
   log::info!("Offline fallback: athlete={}, activities={}", firstname, activities.len());
 
-  let dashboard =
-    strava::stats::compute(&stats, &activities, firstname, show_all_sports, year, |sport| {
-      display_cfg.longest_by_for(sport)
-    });
+  let dashboard = strava::stats::compute(&stats,
+                                         &activities,
+                                         firstname,
+                                         show_all_sports,
+                                         year,
+                                         display_cfg.require_last_activity_polyline,
+                                         |sport| display_cfg.longest_by_for(sport));
 
   Ok((dashboard, avatar))
 }

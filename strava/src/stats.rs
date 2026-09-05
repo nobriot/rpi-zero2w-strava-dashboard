@@ -33,11 +33,16 @@ fn totals_for_sport(activities: &[SummaryActivity], sport: SportType) -> Option<
 ///
 /// `longest_by_for` determines whether the "longest" activity per sport is
 /// ranked by distance or time.
+///
+/// `require_last_activity_polyline` restricts the "last activity" pick to
+/// activities that have a route polyline, for configurations where the map
+/// is the main element on screen.
 pub fn compute(stats: &AthleteStats,
                activities: &[SummaryActivity],
                athlete_first_name: &str,
                show_all_sports: bool,
                year: i32,
+               require_last_activity_polyline: bool,
                longest_by_for: impl Fn(SportType) -> LongestBy)
                -> DashboardStats {
   let all_sport_types = [SportType::Run, SportType::Ride, SportType::Swim];
@@ -92,12 +97,13 @@ pub fn compute(stats: &AthleteStats,
                    .collect();
 
   // Last activity = most recent non-commute, public activity by date
-  let last_eligible = activities.iter().filter(|a| a.can_be_displayed()).max_by(|a, b| {
-                                                                          a.start_date_local
-                                                                           .as_deref()
-                                                                           .cmp(&b.start_date_local
-                                                                                  .as_deref())
-                                                                        });
+  // (optionally restricted to activities that have a route polyline).
+  let last_eligible =
+    activities.iter()
+              .filter(|a| {
+                a.can_be_displayed() && (!require_last_activity_polyline || a.has_polyline())
+              })
+              .max_by(|a, b| a.start_date_local.as_deref().cmp(&b.start_date_local.as_deref()));
   let last_activity = last_eligible.map(|a| {
                                      let sport = a.sport().unwrap_or(SportType::Workout);
                                      to_highlight(a, sport)
@@ -291,7 +297,7 @@ mod tests {
 
   fn compute_with(activities: &[SummaryActivity]) -> DashboardStats {
     let stats = crate::types::AthleteStats::default();
-    compute(&stats, activities, "Test", false, 2026, |_| LongestBy::default())
+    compute(&stats, activities, "Test", false, 2026, false, |_| LongestBy::default())
   }
 
   #[test]

@@ -191,6 +191,13 @@ impl SummaryActivity {
     !self.commute && !self.private
   }
 
+  /// Whether this activity has a non-empty route polyline.
+  pub fn has_polyline(&self) -> bool {
+    self.map
+        .as_ref()
+        .is_some_and(|m| m.summary_polyline.as_deref().is_some_and(|p| !p.is_empty()))
+  }
+
   /// Get the decoded polyline points as (lat, lon) pairs.
   pub fn polyline_points(&self) -> Vec<(f64, f64)> {
     self.map

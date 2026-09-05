@@ -79,6 +79,12 @@ pub struct DisplayConfig {
   /// SSH access. Default: false.
   #[serde(default)]
   pub display_ip_address: bool,
+
+  /// Only consider activities that have a route polyline when picking the
+  /// "last activity" to display. Useful for configurations where the map
+  /// is the main element on screen. Default: false.
+  #[serde(default)]
+  pub require_last_activity_polyline: bool,
 }
 
 fn default_polyline_thickness() -> u32 {
@@ -107,17 +113,18 @@ fn default_goals() -> Vec<GoalConfig> {
 
 impl Default for DisplayConfig {
   fn default() -> Self {
-    Self { goals:                default_goals(),
-           goals_side_by_side:   false,
-           polyline_thickness:   default_polyline_thickness(),
-           show_totals:          default_show_totals(),
-           show_longest_fastest: default_show_longest_fastest(),
-           longest_sports:       None,
-           flip:                 default_flip(),
-           debug:                false,
-           orientation:          Orientation::default(),
-           light_fonts:          false,
-           display_ip_address:   false, }
+    Self { goals:                          default_goals(),
+           goals_side_by_side:             false,
+           polyline_thickness:             default_polyline_thickness(),
+           show_totals:                    default_show_totals(),
+           show_longest_fastest:           default_show_longest_fastest(),
+           longest_sports:                 None,
+           flip:                           default_flip(),
+           debug:                          false,
+           orientation:                    Orientation::default(),
+           light_fonts:                    false,
+           display_ip_address:             false,
+           require_last_activity_polyline: false, }
   }
 }
 
