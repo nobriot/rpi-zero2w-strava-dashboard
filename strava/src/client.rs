@@ -14,14 +14,14 @@ pub struct Client {
 }
 
 impl Client {
-  /// Query activities at most every 3 hours (current year, mutable)
-  const ACTIVITIES_CACHE_TIME: u64 = 3600 * 3;
+  /// Query activities at most every hour
+  const ACTIVITIES_CACHE_TIME: u64 = 3600;
   /// Past-year activities never change; cache them for a week
   const ACTIVITIES_PAST_YEAR_CACHE_TIME: u64 = 3600 * 24 * 7;
   /// Keep athele cache for 1 week before quering again
   const ATHELE_CACHE_TIME: u64 = 3600 * 24 * 7;
-  /// Refresh generic stats at most once per day
-  const STATS_CACHE_TIME: u64 = 3600 * 24;
+  /// Refresh generic stats at most twice per day (12h)
+  const STATS_CACHE_TIME: u64 = 3600 * 12;
   const STRAVA_API_BASE_URL: &str = "https://www.strava.com/api/v3/";
   const STRAVA_TOKEN_URL: &str = "https://www.strava.com/oauth/token";
 
