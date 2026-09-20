@@ -1379,6 +1379,7 @@ fn draw_last_activity(img: &mut RgbImage,
                     &route,
                     bounds,
                     config.polyline_thickness,
+                    config.polyline_endpoint_dots,
                     s);
     }
   }
@@ -1490,6 +1491,7 @@ fn draw_polyline(img: &mut RgbImage,
                  route: &RouteBounds,
                  bounds: PolylineBounds,
                  thickness: u32,
+                 endpoint_dots: bool,
                  s: Scale) {
   if bounds.w < s.u(20) || bounds.h < s.u(20) {
     return;
@@ -1514,6 +1516,12 @@ fn draw_polyline(img: &mut RgbImage,
 
   for window in px_points.windows(2) {
     fill_capsule(img, window[0], window[1], radius, RED);
+  }
+
+  if endpoint_dots && let (Some(&first), Some(&last)) = (px_points.first(), px_points.last()) {
+    let dot_radius = radius * 2.0;
+    fill_capsule(img, first, first, dot_radius, RED);
+    fill_capsule(img, last, last, dot_radius, RED);
   }
 }
 

@@ -56,6 +56,10 @@ polyline_thickness = 4
 # element on screen. Default: false.
 require_last_activity_polyline = false
 
+# Draw a dot at the start and end of the last activity's route polyline, sized
+# proportionally to polyline_thickness. Default: true.
+polyline_endpoint_dots = true
+
 # Yearly distance goals (km). Used for progress bars on the dashboard.
 # Define 1-3 goals. Order matters: first sport is a full-width bar on the top
 # row. With 3 sports, the 2nd and 3rd share the second row as half-width bars.

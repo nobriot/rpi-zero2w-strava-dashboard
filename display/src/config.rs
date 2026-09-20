@@ -85,10 +85,18 @@ pub struct DisplayConfig {
   /// is the main element on screen. Default: false.
   #[serde(default)]
   pub require_last_activity_polyline: bool,
+
+  /// Draw a dot at the start and end of the last activity's polyline route,
+  /// sized proportionally to `polyline_thickness`. Default: true.
+  #[serde(default = "default_polyline_endpoint_dots")]
+  pub polyline_endpoint_dots: bool,
 }
 
 fn default_polyline_thickness() -> u32 {
   4
+}
+fn default_polyline_endpoint_dots() -> bool {
+  true
 }
 fn default_show_totals() -> bool {
   true
@@ -124,7 +132,8 @@ impl Default for DisplayConfig {
            orientation:                    Orientation::default(),
            light_fonts:                    false,
            display_ip_address:             false,
-           require_last_activity_polyline: false, }
+           require_last_activity_polyline: false,
+           polyline_endpoint_dots:         default_polyline_endpoint_dots(), }
   }
 }
 
