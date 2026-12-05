@@ -1,6 +1,6 @@
 [package]
 name = "rpi-zero2w-strava-dashboard"
-version = "0.1.1"
+version = "0.1.2"
 rust-version = "1.100.0"
 edition = "2024"
 authors = ["Nicolas Woltmann <github@nico-ow.mozmail.com>"]
