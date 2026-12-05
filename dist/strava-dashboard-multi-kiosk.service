@@ -1,0 +1,24 @@
+[Unit]
+Description=Strava E-Paper Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+
+ExecStart=/bin/bash -c ' \
+/usr/local/bin/strava-dashboard --config /root/.config/rpi-zero2w-strava-dashboard/config-sabrina.toml --log-file /var/log/strava-dashboard/sabrina.log --kiosk --save-png /var/www/html/blog/public/files/strava-dashboard/sabrina.png --scale 2 & \
+/usr/local/bin/strava-dashboard --config /root/.config/rpi-zero2w-strava-dashboard/config-sabrina-portrait.toml --log-file /var/log/strava-dashboard/sabrina-portrait.log --kiosk --save-png /var/www/html/blog/public/files/strava-dashboard/sabrina-portrait.png --scale 2 & \
+/usr/local/bin/strava-dashboard --config /root/.config/rpi-zero2w-strava-dashboard/config-nicolas.toml --log-file /var/log/strava-dashboard/nicolas.log --kiosk --save-png /var/www/html/blog/public/files/strava-dashboard/nicolas.png --scale 2 & \
+wait \
+'
+
+Restart=always
+RestartSec=30
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target
+
