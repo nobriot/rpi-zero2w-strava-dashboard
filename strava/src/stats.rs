@@ -1,5 +1,6 @@
-use crate::types::{ActivityTotal, AthleteStats, SummaryActivity};
+use crate::types::{ActivityTotal, AthleteStats, BestEffort, SummaryActivity};
 use common::{ActivityHighlight, DashboardStats, LongestBy, RunRaceBest, SportSummary, SportType};
+use std::collections::HashMap;
 
 /// Build an `AthleteStats` whose `ytd_*_totals` are summed from `activities`.
 /// Used for historical-year (`--year`) requests, since Strava's
@@ -37,8 +38,10 @@ fn totals_for_sport(activities: &[SummaryActivity], sport: SportType) -> Option<
 /// `require_last_activity_polyline` restricts the "last activity" pick to
 /// activities that have a route polyline, for configurations where the map
 /// is the main element on screen.
+#[allow(clippy::too_many_arguments)]
 pub fn compute(stats: &AthleteStats,
                activities: &[SummaryActivity],
+               best_efforts: &HashMap<u64, Vec<BestEffort>>,
                athlete_first_name: &str,
                show_all_sports: bool,
                year: i32,
@@ -116,7 +119,7 @@ pub fn compute(stats: &AthleteStats,
   let last_activity_polyline = last_eligible.map(|a| a.polyline_points()).unwrap_or_default();
 
   let total_distance_km: f64 = sports.iter().map(|s| s.ytd_distance_km).sum();
-  let run_race_bests = compute_race_bests(activities);
+  let run_race_bests = compute_race_bests(activities, best_efforts);
 
   DashboardStats { sports,
                    last_activity,
@@ -161,29 +164,47 @@ fn to_highlight(a: &SummaryActivity, sport: SportType) -> ActivityHighlight {
 }
 
 /// Race distance buckets for finding best running efforts.
-const RACE_BUCKETS: &[(&str, f64, f64)] = &[// (label, target_km, min_km)
-                                            ("5K", 5.0, 4.95),
-                                            ("10K", 10.0, 9.9),
-                                            ("HM", 21.1, 21.0)];
+const RACE_BUCKETS: &[(&str, f64, f64, &str)] = &[// (label, target_km, min_km,
+                                                  // strava_name)
+                                                  ("5K", 5.0, 4.95, "5K"),
+                                                  ("10K", 10.0, 9.9, "10K"),
+                                                  ("HM", 21.1, 21.0, "Half-Marathon")];
 
-fn compute_race_bests(activities: &[SummaryActivity]) -> Vec<RunRaceBest> {
+/// Fastest run per race bucket. Uses the Strava best effort of a run when
+/// known (exact time + all-time `pr_rank`), otherwise estimates the time from
+/// the run's average pace.
+fn compute_race_bests(activities: &[SummaryActivity],
+                      best_efforts: &HashMap<u64, Vec<BestEffort>>)
+                      -> Vec<RunRaceBest> {
   let runs: Vec<&SummaryActivity> =
     activities.iter()
               .filter(|a| a.is_run() && a.distance > 0.0 && a.moving_time > 0)
               .collect();
 
   RACE_BUCKETS.iter()
-              .map(|&(label, target_km, min_km)| {
-                let best = runs.iter().filter(|a| a.distance_km() >= min_km).min_by(|a, b| {
-        let est_a = a.moving_time as f64 * target_km / a.distance_km();
-        let est_b = b.moving_time as f64 * target_km / b.distance_km();
-        est_a.partial_cmp(&est_b).unwrap_or(std::cmp::Ordering::Equal)
-      });
+              .map(|&(label, target_km, min_km, strava_name)| {
+                // (run, time_secs, pr_rank). Runs without best efforts (not
+                // fetched yet, or no GPS) fall back to the pace estimate.
+                let candidates =
+                  runs.iter().filter_map(|a| match best_efforts.get(&a.id) {
+                               Some(efforts) if !efforts.is_empty() => {
+                                 efforts.iter()
+                                        .find(|e| e.name.eq_ignore_ascii_case(strava_name))
+                                        .map(|e| (*a, e.elapsed_time as f64, e.pr_rank))
+                               },
+                               _ if a.distance_km() >= min_km => {
+                                 let est = a.moving_time as f64 * target_km / a.distance_km();
+                                 Some((*a, est, None))
+                               },
+                               _ => None,
+                             });
+                let best = candidates.min_by(|a, b| {
+                                       a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
+                                     });
 
                 match best {
-                  Some(b) => {
-                    let estimated_secs = b.moving_time as f64 * target_km / b.distance_km();
-                    let total_pace_secs = (estimated_secs / target_km).round() as u32;
+                  Some((b, time_secs, pr_rank)) => {
+                    let total_pace_secs = (time_secs / target_km).round() as u32;
                     let pace_whole = total_pace_secs / 60;
                     let pace_frac = total_pace_secs % 60;
                     let pace = format!("{pace_whole}:{pace_frac:02} /km");
@@ -191,12 +212,13 @@ fn compute_race_bests(activities: &[SummaryActivity]) -> Vec<RunRaceBest> {
                     RunRaceBest { label,
                                   target_km,
                                   distance_km: Some(b.distance_km()),
-                                  moving_time_secs: Some(estimated_secs.round() as u32),
+                                  moving_time_secs: Some(time_secs.round() as u32),
                                   pace: Some(pace),
                                   name: Some(b.name
                                               .clone()
                                               .unwrap_or_else(|| "Unnamed".to_string())),
-                                  date: Some(format_date(&b.start_date_local)) }
+                                  date: Some(format_date(&b.start_date_local)),
+                                  pr_rank }
                   },
                   None => RunRaceBest { label,
                                         target_km,
@@ -204,7 +226,8 @@ fn compute_race_bests(activities: &[SummaryActivity]) -> Vec<RunRaceBest> {
                                         moving_time_secs: None,
                                         pace: None,
                                         name: None,
-                                        date: None },
+                                        date: None,
+                                        pr_rank: None },
                 }
               })
               .collect()
@@ -243,7 +266,7 @@ mod tests {
     let in_bucket = make_run(10_500.0, 3000, "Short run", "2026-03-08");
     let longer = make_run(13_000.0, 3300, "Interval session", "2026-03-10");
 
-    let results = compute_race_bests(&[in_bucket, longer]);
+    let results = compute_race_bests(&[in_bucket, longer], &HashMap::new());
     let ten_k = results.iter().find(|r| r.label == "10K").unwrap();
 
     assert_eq!(ten_k.name.as_deref(), Some("Interval session"));
@@ -252,7 +275,7 @@ mod tests {
   #[test]
   fn test_exact_target_distance() {
     let exact = make_run(10_000.0, 3000, "Exact 10K", "2026-03-01");
-    let results = compute_race_bests(&[exact]);
+    let results = compute_race_bests(&[exact], &HashMap::new());
     let ten_k = results.iter().find(|r| r.label == "10K").unwrap();
 
     assert_eq!(ten_k.name.as_deref(), Some("Exact 10K"));
@@ -262,7 +285,7 @@ mod tests {
   #[test]
   fn test_run_below_target_excluded() {
     let short = make_run(9_000.0, 2400, "Short run", "2026-03-01");
-    let results = compute_race_bests(&[short]);
+    let results = compute_race_bests(&[short], &HashMap::new());
     let ten_k = results.iter().find(|r| r.label == "10K").unwrap();
 
     assert!(ten_k.name.is_none(), "9km run should not qualify as 10K best");
@@ -273,7 +296,7 @@ mod tests {
     let ride = SummaryActivity { activity_type: Some("Ride".to_string()),
                                  sport_type: Some("Ride".to_string()),
                                  ..make_run(15_000.0, 2000, "Fast ride", "2026-03-01") };
-    let results = compute_race_bests(&[ride]);
+    let results = compute_race_bests(&[ride], &HashMap::new());
     let ten_k = results.iter().find(|r| r.label == "10K").unwrap();
 
     assert!(ten_k.name.is_none());
@@ -282,11 +305,66 @@ mod tests {
   #[test]
   fn test_estimated_time_display() {
     let run = make_run(12_000.0, 3600, "Long run", "2026-03-01");
-    let results = compute_race_bests(&[run]);
+    let results = compute_race_bests(&[run], &HashMap::new());
     let ten_k = results.iter().find(|r| r.label == "10K").unwrap();
 
     assert_eq!(ten_k.moving_time_secs, Some(3000));
     assert_eq!(ten_k.pace.as_deref(), Some("5:00 /km"));
+  }
+
+  fn effort(name: &str, elapsed_time: u32, pr_rank: Option<u8>) -> BestEffort {
+    BestEffort { name: name.to_string(),
+                 elapsed_time,
+                 moving_time: elapsed_time,
+                 distance: 0.0,
+                 pr_rank }
+  }
+
+  #[test]
+  fn test_best_effort_replaces_estimate() {
+    let run = SummaryActivity { id: 1,
+                                ..make_run(10_000.0, 3000, "Tempo", "2026-03-01") };
+    let efforts =
+      HashMap::from([(1, vec![effort("5K", 1400, Some(2)), effort("10K", 2950, None)])]);
+    let results = compute_race_bests(&[run], &efforts);
+
+    let five_k = results.iter().find(|r| r.label == "5K").unwrap();
+    assert_eq!(five_k.moving_time_secs, Some(1400));
+    assert_eq!(five_k.pr_rank, Some(2));
+    let ten_k = results.iter().find(|r| r.label == "10K").unwrap();
+    assert_eq!(ten_k.moving_time_secs, Some(2950));
+    assert_eq!(ten_k.pr_rank, None);
+  }
+
+  #[test]
+  fn test_five_k_inside_longer_run_wins() {
+    let five = SummaryActivity { id: 1,
+                                 ..make_run(5_000.0, 1500, "Parkrun", "2026-03-01") };
+    let ten = SummaryActivity { id: 2,
+                                ..make_run(10_000.0, 3100, "Race", "2026-03-08") };
+    let efforts = HashMap::from([(1, vec![effort("5K", 1500, None)]),
+                                 (2,
+                                  vec![effort("5K", 1450, Some(1)), effort("10K", 3100, None)])]);
+    let results = compute_race_bests(&[five, ten], &efforts);
+    let five_k = results.iter().find(|r| r.label == "5K").unwrap();
+
+    assert_eq!(five_k.name.as_deref(), Some("Race"));
+    assert_eq!(five_k.moving_time_secs, Some(1450));
+    assert_eq!(five_k.pr_rank, Some(1));
+  }
+
+  #[test]
+  fn test_estimate_used_without_best_efforts() {
+    let fetched = SummaryActivity { id: 1,
+                                    ..make_run(5_000.0, 1600, "Fetched", "2026-03-01") };
+    let treadmill = SummaryActivity { id: 2,
+                                      ..make_run(5_000.0, 1500, "Treadmill", "2026-03-02") };
+    let efforts = HashMap::from([(1, vec![effort("5K", 1600, Some(3))]), (2, vec![])]);
+    let results = compute_race_bests(&[fetched, treadmill], &efforts);
+    let five_k = results.iter().find(|r| r.label == "5K").unwrap();
+
+    assert_eq!(five_k.name.as_deref(), Some("Treadmill"));
+    assert_eq!(five_k.pr_rank, None);
   }
 
   fn make_ride(distance_m: f64, moving_time: u32, name: &str, date: &str) -> SummaryActivity {
@@ -297,7 +375,9 @@ mod tests {
 
   fn compute_with(activities: &[SummaryActivity]) -> DashboardStats {
     let stats = crate::types::AthleteStats::default();
-    compute(&stats, activities, "Test", false, 2026, false, |_| LongestBy::default())
+    compute(&stats, activities, &HashMap::new(), "Test", false, 2026, false, |_| {
+      LongestBy::default()
+    })
   }
 
   #[test]

@@ -1,9 +1,12 @@
 use crate::cache::Cache;
 use crate::config::StravaConfig;
 use crate::errors::StravaError;
-use crate::types::{AthleteStats, DetailedAthlete, SummaryActivity, TokenResponse};
-use chrono::{Datelike, NaiveDate, Utc};
+use crate::types::{
+  ActivityEfforts, AthleteStats, BestEffort, DetailedAthlete, SummaryActivity, TokenResponse,
+};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use reqwest::blocking::Client as ReqwestClient;
+use std::collections::HashMap;
 
 pub struct Client {
   client:          ReqwestClient,
@@ -20,6 +23,8 @@ impl Client {
   const ACTIVITIES_PAST_YEAR_CACHE_TIME: u64 = 3600 * 24 * 7;
   /// Keep athele cache for 1 week before quering again
   const ATHELE_CACHE_TIME: u64 = 3600 * 24 * 7;
+  /// Max activity detail requests per cycle (Strava read limit: 100 / 15 min)
+  const MAX_DETAIL_FETCHES_PER_CYCLE: usize = 30;
   /// Refresh generic stats at most twice per day (12h)
   const STATS_CACHE_TIME: u64 = 3600 * 12;
   const STRAVA_API_BASE_URL: &str = "https://www.strava.com/api/v3/";
@@ -215,6 +220,61 @@ impl Client {
     Ok(activities)
   }
 
+  /// Best efforts (with all-time `pr_rank`) for the runs of `year`, keyed by
+  /// activity id. Activity details never change, so fetched entries are kept
+  /// in an append-only per-year cache. At most
+  /// `MAX_DETAIL_FETCHES_PER_CYCLE` details are fetched per call; the rest
+  /// follow on later cycles. Errors (e.g. rate limiting) stop fetching but
+  /// never fail the call.
+  pub fn get_best_efforts(&mut self,
+                          year: i32,
+                          activities: &[SummaryActivity])
+                          -> HashMap<u64, Vec<BestEffort>> {
+    let year_cache = self.cache.for_year(year);
+    let mut efforts: HashMap<u64, Vec<BestEffort>> =
+      year_cache.load_stale("best_efforts").unwrap_or_default();
+
+    let mut missing: Vec<&SummaryActivity> =
+      activities.iter()
+                .filter(|a| a.is_run() && a.distance_km() >= 4.95 && !efforts.contains_key(&a.id))
+                .collect();
+    missing.sort_by(|a, b| b.start_date.as_deref().cmp(&a.start_date.as_deref()));
+    if missing.is_empty() {
+      return efforts;
+    }
+    log::info!("Fetching best efforts for {} of {} runs",
+               missing.len().min(Self::MAX_DETAIL_FETCHES_PER_CYCLE),
+               missing.len());
+
+    for a in missing.into_iter().take(Self::MAX_DETAIL_FETCHES_PER_CYCLE) {
+      let detail = match self.get_activity_efforts(a.id) {
+        Ok(d) => d,
+        Err(e) => {
+          log::warn!("Stopped fetching best efforts: {e}");
+          break;
+        },
+      };
+      // Strava computes best efforts after upload: retry recent empty ones
+      // later
+      if detail.best_efforts.is_empty() && is_younger_than_a_day(a.start_date.as_deref()) {
+        continue;
+      }
+      efforts.insert(a.id, detail.best_efforts);
+    }
+
+    year_cache.save("best_efforts", &efforts, None);
+    efforts
+  }
+
+  /// GET /activities/{id}, keeping only the best efforts.
+  fn get_activity_efforts(&mut self, id: u64) -> Result<ActivityEfforts, StravaError> {
+    let response = self.strava_api_get(&format!("activities/{id}"))?;
+    let body = response.text().map_err(|_| StravaError::StravaApiResponseMissingBody)?;
+    serde_json::from_str(&body).map_err(|_| {
+                                 StravaError::StravaApiResponseDeserializationError(body)
+                               })
+  }
+
   /// Paginated fetch of activities in the half-open interval `[after, before)`.
   /// No caching -- callers handle that.
   fn fetch_activities_pages(&mut self,
@@ -295,4 +355,12 @@ fn jan_first_utc(year: i32) -> i64 {
                                      .unwrap()
                                      .and_utc()
                                      .timestamp()
+}
+
+fn is_younger_than_a_day(start_date: Option<&str>) -> bool {
+  start_date.and_then(|d| DateTime::parse_from_rfc3339(d).ok()).is_some_and(|d| {
+                                                                 Utc::now().signed_duration_since(d)
+                                                                           .num_hours()
+                                                                 < 24
+                                                               })
 }

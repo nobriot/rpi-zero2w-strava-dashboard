@@ -23,6 +23,10 @@ show_totals = false
 # Set to false to hide it and give more space to other sections. Default: true.
 show_longest_fastest = true
 
+# Draw a medal with the all-time rank (1st, 2nd, 3rd) next to FASTEST entries
+# that are an all-time top 3 Strava best effort. Default: false.
+show_all_time_rank = false
+
 # Restrict the LONGEST rows to these sports, e.g. ["run", "ride"] to skip
 # swim. Does not affect goal bars or the FASTEST section.
 # Default: unset (all sports with activity are shown).

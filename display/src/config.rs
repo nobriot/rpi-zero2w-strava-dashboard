@@ -90,6 +90,11 @@ pub struct DisplayConfig {
   /// sized proportionally to `polyline_thickness`. Default: true.
   #[serde(default = "default_polyline_endpoint_dots")]
   pub polyline_endpoint_dots: bool,
+
+  /// Draw a medal with the all-time rank (1st, 2nd, 3rd) next to FASTEST
+  /// entries that are an all-time top 3 Strava best effort. Default: false.
+  #[serde(default)]
+  pub show_all_time_rank: bool,
 }
 
 fn default_polyline_thickness() -> u32 {
@@ -133,7 +138,8 @@ impl Default for DisplayConfig {
            light_fonts:                    false,
            display_ip_address:             false,
            require_last_activity_polyline: false,
-           polyline_endpoint_dots:         default_polyline_endpoint_dots(), }
+           polyline_endpoint_dots:         default_polyline_endpoint_dots(),
+           show_all_time_rank:             false, }
   }
 }
 

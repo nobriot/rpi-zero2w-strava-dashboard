@@ -69,6 +69,7 @@ fn try_fresh_cache(client_id: &str,
 
   let athlete: strava::types::DetailedAthlete = cache.load("athlete")?;
   let activities: Vec<strava::types::SummaryActivity> = cache.for_year(year).load("activities")?;
+  let best_efforts = cache.for_year(year).load_stale("best_efforts").unwrap_or_default();
   let stats: strava::types::AthleteStats = if year == Utc::now().year() {
     cache.load("stats")?
   } else {
@@ -81,6 +82,7 @@ fn try_fresh_cache(client_id: &str,
 
   let dashboard = strava::stats::compute(&stats,
                                          &activities,
+                                         &best_efforts,
                                          firstname,
                                          show_all_sports,
                                          year,
@@ -120,6 +122,7 @@ fn fetch_online(config: &mut Config,
 
   let activities = c.get_activities_for_year(year)?;
   log::debug!("Fetched {} activities", activities.len());
+  let best_efforts = c.get_best_efforts(year, &activities);
 
   let stats = if year == Utc::now().year() {
     log::debug!("Getting athlete stats");
@@ -139,6 +142,7 @@ fn fetch_online(config: &mut Config,
   let display_cfg = &config.display;
   let dashboard = strava::stats::compute(&stats,
                                          &activities,
+                                         &best_efforts,
                                          athlete.firstname.as_deref().unwrap_or("Athlete"),
                                          show_all_sports,
                                          year,
@@ -169,6 +173,7 @@ fn fetch_from_stale_cache(client_id: &str,
 
   let activities: Vec<strava::types::SummaryActivity> =
     athlete_cache.for_year(year).load_stale("activities").unwrap_or_default();
+  let best_efforts = athlete_cache.for_year(year).load_stale("best_efforts").unwrap_or_default();
 
   let stats: strava::types::AthleteStats = if year == Utc::now().year() {
     athlete_cache.load_stale("stats").unwrap_or_default()
@@ -182,6 +187,7 @@ fn fetch_from_stale_cache(client_id: &str,
 
   let dashboard = strava::stats::compute(&stats,
                                          &activities,
+                                         &best_efforts,
                                          firstname,
                                          show_all_sports,
                                          year,

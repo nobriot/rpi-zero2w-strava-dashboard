@@ -123,10 +123,16 @@ fn render_for_entry(entry: &TestEntry) -> (String, RgbImage) {
   let activities: Vec<strava::types::SummaryActivity> = load_fixture(&fixture_dir, "activities");
   let athlete: strava::types::DetailedAthlete = load_fixture(&fixture_dir, "athlete");
   let avatar_bytes = fs::read(fixture_dir.join("avatar.img")).ok();
+  let best_efforts = if fixture_dir.join("best_efforts.json").exists() {
+    load_fixture(&fixture_dir, "best_efforts")
+  } else {
+    std::collections::HashMap::new()
+  };
 
   let firstname = athlete.firstname.as_deref().unwrap_or("Athlete");
   let dashboard = strava::stats::compute(&athlete_stats,
                                          &activities,
+                                         &best_efforts,
                                          firstname,
                                          true,
                                          2026,

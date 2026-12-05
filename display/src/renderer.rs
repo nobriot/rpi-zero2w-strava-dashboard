@@ -7,7 +7,11 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use chrono::{Datelike, Utc};
 use common::{BatteryStatus, DashboardStats, SportSummary, SportType};
 use image::{Rgb, RgbImage};
-use imageproc::drawing::{draw_filled_rect_mut, draw_text_mut};
+use imageproc::drawing::{
+  draw_filled_circle_mut, draw_filled_rect_mut, draw_hollow_circle_mut, draw_polygon_mut,
+  draw_text_mut,
+};
+use imageproc::point::Point;
 use imageproc::rect::Rect;
 
 /// Canvas dimensions, derived from the orientation config.
@@ -36,6 +40,8 @@ const BLACK: Rgb<u8> = Rgb([0, 0, 0]);
 const GREEN: Rgb<u8> = Rgb([0, 150, 0]);
 // const ORANGE: Rgb<u8> = Rgb([252, 76, 2]);
 const RED: Rgb<u8> = Rgb([200, 0, 0]);
+const YELLOW: Rgb<u8> = Rgb([255, 255, 0]);
+const BLUE: Rgb<u8> = Rgb([0, 0, 255]);
 // const DARK_GRAY: Rgb<u8> = Rgb([120, 120, 120]);
 // const LIGHT_GRAY: Rgb<u8> = Rgb([210, 210, 210]);
 const BAR_BG: Rgb<u8> = Rgb([230, 230, 230]);
@@ -287,6 +293,7 @@ pub fn render_dashboard(stats: &DashboardStats,
                          c,
                          config.orientation,
                          config.longest_sports.as_deref(),
+                         config.show_all_time_rank,
                          s)
   } else {
     y
@@ -1024,6 +1031,7 @@ fn draw_fastest_entries(img: &mut RgbImage,
                         x: i32,
                         mut y: i32,
                         right_edge: i32,
+                        show_all_time_rank: bool,
                         s: Scale)
                         -> i32 {
   let detail_sz = PxScale::from(layout.lf_detail_font);
@@ -1091,9 +1099,16 @@ fn draw_fastest_entries(img: &mut RgbImage,
 
       draw_text_mut(img, BLACK, pace_x, y + s.i(2), detail_sz, font, pace);
 
+      let mut line_end = pace_x + measure_text_width(font, detail_sz, pace) as i32;
       if dist > rb.target_km * 1.1 {
         let suffix = format!("  ·  ({:.1}km)", dist);
         draw_text_mut(img, BLACK, suffix_x, y + s.i(2), detail_sz, font, &suffix);
+        line_end = suffix_x + measure_text_width(font, detail_sz, &suffix) as i32;
+      }
+      if let Some(rank @ 1..=3) = rb.pr_rank
+         && show_all_time_rank
+      {
+        draw_medal(img, font_bold, line_end + s.i(10), y + s.i(1), rank, s);
       }
       let name = rb.name.as_deref().unwrap_or("—");
       let date = rb.date.as_deref().unwrap_or("—");
@@ -1117,6 +1132,30 @@ fn draw_fastest_entries(img: &mut RgbImage,
   y
 }
 
+/// Draw a small all-time rank medal (ribbon + yellow disc with the rank
+/// digit), with its top-left corner at (x, y). About one text line tall.
+fn draw_medal(img: &mut RgbImage, font_bold: &FontRef, x: i32, y: i32, rank: u8, s: Scale) {
+  let r = s.i(8);
+  let cx = x + r;
+  let cy = y + s.i(13);
+  let ribbon = |dx_top: i32, dx_bottom: i32| {
+    [Point::new(cx + dx_top - s.i(3), y),
+     Point::new(cx + dx_top + s.i(3), y),
+     Point::new(cx + dx_bottom + s.i(2), cy - r + s.i(2)),
+     Point::new(cx + dx_bottom - s.i(2), cy - r + s.i(2))]
+  };
+  draw_polygon_mut(img, &ribbon(-s.i(5), -s.i(2)), RED);
+  draw_polygon_mut(img, &ribbon(s.i(5), s.i(2)), BLUE);
+  draw_filled_circle_mut(img, (cx, cy), r, YELLOW);
+  draw_hollow_circle_mut(img, (cx, cy), r, BLACK);
+
+  let digit = rank.to_string();
+  let sz = PxScale::from(s.f(13.0));
+  let w = measure_text_width(font_bold, sz, &digit) as i32;
+  let h = font_bold.as_scaled(sz).ascent() as i32;
+  draw_text_mut(img, BLACK, cx - w / 2, cy - h / 2 - s.i(2), sz, font_bold, &digit);
+}
+
 fn draw_longest_fastest(img: &mut RgbImage,
                         font: &FontRef,
                         font_bold: &FontRef,
@@ -1127,6 +1166,7 @@ fn draw_longest_fastest(img: &mut RgbImage,
                         c: Canvas,
                         orientation: Orientation,
                         longest_sports: Option<&[SportType]>,
+                        show_all_time_rank: bool,
                         s: Scale)
                         -> i32 {
   let content_w = (s.u(c.w) as i32 - 2 * s.i(MARGIN)) as u32;
@@ -1184,6 +1224,7 @@ fn draw_longest_fastest(img: &mut RgbImage,
                                          right_x,
                                          y + s.i(26),
                                          s.i(MARGIN) + content_w as i32,
+                                         show_all_time_rank,
                                          s);
 
       // Vertical divider
@@ -1242,6 +1283,7 @@ fn draw_longest_fastest(img: &mut RgbImage,
                                    s.i(MARGIN),
                                    y + s.i(26),
                                    full_right,
+                                   show_all_time_rank,
                                    s);
 
       y + s.i(8)

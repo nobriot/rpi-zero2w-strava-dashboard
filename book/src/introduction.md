@@ -12,7 +12,7 @@ configurable dashboard onto the 6-colors e-paper screen.
 - Yearly distance goals per sport (run, ride, swim) with progress bars
 - Year-to-date totals per sport (distance, time, elevation)
 - Longest and fastest activity of the year per sport
-- Race bests (5K, 10K, half marathon) with estimated paces
+- Race bests (5K, 10K, half marathon) from Strava best efforts, with a medal when the effort is an all-time top 3
 - Last activity summary plus the route polyline
 - Sport icons for run, mountain bike, ride, swim, weight training, yoga,
   pilates, and a generic workout icon for anything else

@@ -46,6 +46,9 @@ pub struct RunRaceBest {
   pub pace:             Option<String>,
   pub name:             Option<String>,
   pub date:             Option<String>,
+  /// All-time rank (1-3) of this effort on Strava, None when unknown or
+  /// outside the top 3
+  pub pr_rank:          Option<u8>,
 }
 
 /// All the stats we want to display on the dashboard.

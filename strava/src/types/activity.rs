@@ -158,7 +158,8 @@ impl SummaryActivity {
         "WeightTraining" => SportType::WeightTraining,
         "Yoga" => SportType::Yoga,
         "Pilates" => SportType::Pilates,
-        // Everything else (incl. EBikeRide, HIIT, Crossfit, Hike, Walk, ...) -> Workout.
+        // Everything else (incl. EBikeRide, HIIT, Crossfit, Hike, Walk, ...) ->
+        // Workout.
         _ => SportType::Workout,
       });
     }
