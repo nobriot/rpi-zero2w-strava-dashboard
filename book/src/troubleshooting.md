@@ -88,7 +88,7 @@ power-cycle the Pi to force a full clear on the next start.
 
 ## Build errors
 
-**Rust too old** -- update with `rustup update`. Minimum is 1.93.
+**Rust too old** -- update with `rustup update`. Minimum is 1.100.
 
 **Docker not running** (cross-compile fails) -- start the daemon
 (`sudo systemctl start docker` on Linux, launch Docker Desktop on Mac/

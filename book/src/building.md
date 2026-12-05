@@ -12,7 +12,7 @@ Pi from a more powerful machine.
 ```bash
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source ~/.cargo/env
-rustc --version    # 1.93+ required
+rustc --version    # 1.100+ required
 ```
 
 ### Docker (for cross-compilation only)
