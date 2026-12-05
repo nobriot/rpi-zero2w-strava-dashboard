@@ -70,6 +70,10 @@ fn try_fresh_cache(client_id: &str,
   let athlete: strava::types::DetailedAthlete = cache.load("athlete")?;
   let activities: Vec<strava::types::SummaryActivity> = cache.for_year(year).load("activities")?;
   let best_efforts = cache.for_year(year).load_stale("best_efforts").unwrap_or_default();
+  if !strava::client::runs_missing_best_efforts(&activities, &best_efforts).is_empty() {
+    log::info!("Best efforts incomplete, going online");
+    return None;
+  }
   let stats: strava::types::AthleteStats = if year == Utc::now().year() {
     cache.load("stats")?
   } else {

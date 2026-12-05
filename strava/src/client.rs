@@ -234,11 +234,9 @@ impl Client {
     let mut efforts: HashMap<u64, Vec<BestEffort>> =
       year_cache.load_stale("best_efforts").unwrap_or_default();
 
-    let mut missing: Vec<&SummaryActivity> =
-      activities.iter()
-                .filter(|a| a.is_run() && a.distance_km() >= 4.95 && !efforts.contains_key(&a.id))
-                .collect();
-    missing.sort_by(|a, b| b.start_date.as_deref().cmp(&a.start_date.as_deref()));
+    let mut missing = runs_missing_best_efforts(activities, &efforts);
+    // Fastest average pace first: races and fast workouts hold the best splits
+    missing.sort_by(|a, b| b.average_speed.total_cmp(&a.average_speed));
     if missing.is_empty() {
       return efforts;
     }
@@ -363,4 +361,13 @@ fn is_younger_than_a_day(start_date: Option<&str>) -> bool {
                                                                            .num_hours()
                                                                  < 24
                                                                })
+}
+
+/// Runs that may hold a 5K+ best effort but whose details are not fetched yet.
+pub fn runs_missing_best_efforts<'a>(activities: &'a [SummaryActivity],
+                                     efforts: &HashMap<u64, Vec<BestEffort>>)
+                                     -> Vec<&'a SummaryActivity> {
+  activities.iter()
+            .filter(|a| a.is_run() && a.distance_km() >= 4.95 && !efforts.contains_key(&a.id))
+            .collect()
 }
