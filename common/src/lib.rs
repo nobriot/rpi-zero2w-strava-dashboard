@@ -179,11 +179,16 @@ impl DashboardStats {
       println!("🏁 Running Race Bests:");
       for rb in &self.run_race_bests {
         if let Some(ref pace) = rb.pace {
-          println!("  {} {} — \"{}\" ({})",
+          let rank = match rb.pr_rank {
+            Some(r) => format!("#{r}"),
+            None => "not top 3 / unknown".to_string(),
+          };
+          println!("  {} {} — \"{}\" ({}) · all-time rank: {}",
                    rb.label,
                    pace,
                    rb.name.as_deref().unwrap_or("—"),
-                   rb.date.as_deref().unwrap_or("—"));
+                   rb.date.as_deref().unwrap_or("—"),
+                   rank);
         } else {
           println!("  {} —", rb.label);
         }

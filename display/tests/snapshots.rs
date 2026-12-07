@@ -132,7 +132,8 @@ fn render_for_entry(entry: &TestEntry) -> (String, RgbImage) {
   let firstname = athlete.firstname.as_deref().unwrap_or("Athlete");
   let dashboard = strava::stats::compute(&athlete_stats,
                                          &activities,
-                                         &best_efforts,
+                                         &strava::stats::RaceEfforts { efforts: best_efforts,
+                                                                       records: None, },
                                          firstname,
                                          true,
                                          2026,

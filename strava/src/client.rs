@@ -2,7 +2,8 @@ use crate::cache::Cache;
 use crate::config::StravaConfig;
 use crate::errors::StravaError;
 use crate::types::{
-  ActivityEfforts, AthleteStats, BestEffort, DetailedAthlete, SummaryActivity, TokenResponse,
+  ActivityEfforts, AthleteStats, BestEffort, DetailedAthlete, PendingRun, PrRecord, PrRecords,
+  SummaryActivity, TokenResponse,
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use reqwest::blocking::Client as ReqwestClient;
@@ -24,7 +25,13 @@ impl Client {
   /// Keep athele cache for 1 week before quering again
   const ATHELE_CACHE_TIME: u64 = 3600 * 24 * 7;
   /// Max activity detail requests per cycle (Strava read limit: 100 / 15 min)
-  const MAX_DETAIL_FETCHES_PER_CYCLE: usize = 30;
+  const MAX_DETAIL_FETCHES_PER_CYCLE: usize = 20;
+  /// Max activity list pages per call
+  const MAX_PAGES: u32 = 10;
+  /// Activities per list page (Strava max)
+  const PER_PAGE: usize = 200;
+  /// Activity list pages scanned per cycle when building personal records
+  const PR_SCAN_PAGES_PER_CYCLE: u32 = 5;
   /// Refresh generic stats at most twice per day (12h)
   const STATS_CACHE_TIME: u64 = 3600 * 12;
   const STRAVA_API_BASE_URL: &str = "https://www.strava.com/api/v3/";
@@ -124,6 +131,9 @@ impl Client {
   fn check_response(response: reqwest::blocking::Response,
                     api_endpoint: &str)
                     -> Result<reqwest::blocking::Response, StravaError> {
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+      return Err(StravaError::NotFound(api_endpoint.to_string()));
+    }
     if !response.status().is_success() {
       let status = response.status();
       let text = response.text().unwrap_or(String::from(""));
@@ -273,6 +283,82 @@ impl Client {
                                })
   }
 
+  /// All-time Strava records: every best effort that was an all-time top 3
+  /// when uploaded. The first call scans the whole activity history for runs
+  /// with personal records (`pr_count`), then each call only looks at newer
+  /// activities. Details are fetched at most `MAX_DETAIL_FETCHES_PER_CYCLE`
+  /// per call. Errors stop the work for this cycle but never fail the call.
+  pub fn get_pr_records(&mut self) -> PrRecords {
+    let mut pr: PrRecords = self.cache.load_stale("pr_records").unwrap_or_default();
+
+    // `after` moves forward with each page, so it's always page 1. Progress
+    // is saved page by page, so an error (e.g. rate limit) loses nothing.
+    for _ in 0..Self::PR_SCAN_PAGES_PER_CYCLE {
+      let activities = match self.fetch_activities_page(pr.scanned_until, None, 1) {
+        Ok(a) => a,
+        Err(e) => {
+          log::warn!("Stopped scanning history for personal records: {e}");
+          break;
+        },
+      };
+      log::info!("Scanned {} activities for personal records", activities.len());
+      let mut reached_end = activities.len() < Self::PER_PAGE;
+      for a in &activities {
+        let Some(start) =
+          a.start_date.as_deref().and_then(|d| DateTime::parse_from_rfc3339(d).ok())
+        else {
+          continue;
+        };
+        // Strava computes PRs after upload: rescan recent activities later
+        if Utc::now().signed_duration_since(start).num_hours() < 24 {
+          reached_end = true;
+          break;
+        }
+        if a.is_run() && a.pr_count > 0 && a.distance_km() >= 4.95 {
+          let start_date_local = a.start_date_local.clone().unwrap_or_default();
+          pr.pending.push(PendingRun { id: a.id, start_date_local });
+        }
+        pr.scanned_until = start.timestamp();
+      }
+      pr.history_scanned |= reached_end;
+      self.cache.save("pr_records", &pr, None);
+      if reached_end {
+        break;
+      }
+    }
+
+    let fetch_count = pr.pending.len().min(Self::MAX_DETAIL_FETCHES_PER_CYCLE);
+    if fetch_count > 0 {
+      log::info!("Fetching personal records for {fetch_count} of {} runs", pr.pending.len());
+    }
+    for run in pr.pending.clone().into_iter().take(fetch_count) {
+      let detail = match self.get_activity_efforts(run.id) {
+        Ok(d) => d,
+        Err(StravaError::NotFound(_)) => {
+          log::info!("Activity {} was deleted, skipping", run.id);
+          pr.pending.retain(|p| p.id != run.id);
+          continue;
+        },
+        Err(e) => {
+          log::warn!("Stopped fetching personal records: {e}");
+          break;
+        },
+      };
+      for e in detail.best_efforts {
+        if let Some(pr_rank) = e.pr_rank {
+          pr.records.push(PrRecord { name: e.name,
+                                     elapsed_time: e.elapsed_time,
+                                     pr_rank,
+                                     start_date_local: run.start_date_local.clone() });
+        }
+      }
+      pr.pending.retain(|p| p.id != run.id);
+    }
+
+    self.cache.save("pr_records", &pr, None);
+    pr
+  }
+
   /// Paginated fetch of activities in the half-open interval `[after, before)`.
   /// No caching -- callers handle that.
   fn fetch_activities_pages(&mut self,
@@ -281,29 +367,14 @@ impl Client {
                             -> Result<Vec<SummaryActivity>, StravaError> {
     let mut all_activities: Vec<SummaryActivity> = Vec::new();
     let mut page = 1u32;
-    const PER_PAGE: u32 = 200;
-    const MAX_PAGES: u32 = 10;
 
     loop {
-      if page > MAX_PAGES {
-        log::warn!("Reached max pages ({MAX_PAGES}), stopping activity fetch");
+      if page > Self::MAX_PAGES {
+        log::warn!("Reached max pages ({}), stopping activity fetch", Self::MAX_PAGES);
         break;
       }
 
-      let mut endpoint =
-        format!("athlete/activities?after={after}&per_page={PER_PAGE}&page={page}");
-      if let Some(b) = before {
-        endpoint.push_str(&format!("&before={b}"));
-      }
-      let response = self.strava_api_get(&endpoint)?;
-      let body = response.text().map_err(|_| StravaError::StravaApiResponseMissingBody)?;
-      log::debug!("JSON:\n{body}");
-
-      let activities: Vec<SummaryActivity> =
-        serde_json::from_str(&body).map_err(|_| {
-                                     StravaError::StravaApiResponseDeserializationError(body)
-                                   })?;
-
+      let activities = self.fetch_activities_page(after, before, page)?;
       if activities.is_empty() {
         log::debug!("No more activities on page {page}");
         break;
@@ -315,6 +386,26 @@ impl Client {
     }
 
     Ok(all_activities)
+  }
+
+  /// One page (oldest first) of activities in `[after, before)`.
+  fn fetch_activities_page(&mut self,
+                           after: i64,
+                           before: Option<i64>,
+                           page: u32)
+                           -> Result<Vec<SummaryActivity>, StravaError> {
+    let mut endpoint =
+      format!("athlete/activities?after={after}&per_page={}&page={page}", Self::PER_PAGE);
+    if let Some(b) = before {
+      endpoint.push_str(&format!("&before={b}"));
+    }
+    let response = self.strava_api_get(&endpoint)?;
+    let body = response.text().map_err(|_| StravaError::StravaApiResponseMissingBody)?;
+    log::debug!("JSON:\n{body}");
+
+    serde_json::from_str(&body).map_err(|_| {
+                                 StravaError::StravaApiResponseDeserializationError(body)
+                               })
   }
 
   /// Whether the refresh token was updated during this session.

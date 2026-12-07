@@ -14,6 +14,9 @@ pub enum StravaError {
   #[error("Unauthorized (HTTP 401)")]
   Unauthorized,
 
+  #[error("Not found (HTTP 404): {0}")]
+  NotFound(String),
+
   #[error("OAuth flow error: {0}")]
   OAuthError(String),
 
