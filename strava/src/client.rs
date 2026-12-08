@@ -2,8 +2,8 @@ use crate::cache::Cache;
 use crate::config::StravaConfig;
 use crate::errors::StravaError;
 use crate::types::{
-  ActivityEfforts, AthleteStats, BestEffort, DetailedAthlete, PendingRun, PrRecord, PrRecords,
-  SummaryActivity, TokenResponse,
+  ActivityEfforts, AthleteStats, BestEffort, DetailedAthlete, EffortHistory, HistoryEffort,
+  PendingRun, RACE_EFFORT_NAMES, SummaryActivity, TokenResponse,
 };
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use reqwest::blocking::Client as ReqwestClient;
@@ -24,14 +24,14 @@ impl Client {
   const ACTIVITIES_PAST_YEAR_CACHE_TIME: u64 = 3600 * 24 * 7;
   /// Keep athele cache for 1 week before quering again
   const ATHELE_CACHE_TIME: u64 = 3600 * 24 * 7;
+  /// Activity list pages scanned per cycle when building the effort history
+  const HISTORY_SCAN_PAGES_PER_CYCLE: u32 = 5;
   /// Max activity detail requests per cycle (Strava read limit: 100 / 15 min)
   const MAX_DETAIL_FETCHES_PER_CYCLE: usize = 20;
   /// Max activity list pages per call
   const MAX_PAGES: u32 = 10;
   /// Activities per list page (Strava max)
   const PER_PAGE: usize = 200;
-  /// Activity list pages scanned per cycle when building personal records
-  const PR_SCAN_PAGES_PER_CYCLE: u32 = 5;
   /// Refresh generic stats at most twice per day (12h)
   const STATS_CACHE_TIME: u64 = 3600 * 12;
   const STRAVA_API_BASE_URL: &str = "https://www.strava.com/api/v3/";
@@ -283,25 +283,26 @@ impl Client {
                                })
   }
 
-  /// All-time Strava records: every best effort that was an all-time top 3
-  /// when uploaded. The first call scans the whole activity history for runs
-  /// with personal records (`pr_count`), then each call only looks at newer
-  /// activities. Details are fetched at most `MAX_DETAIL_FETCHES_PER_CYCLE`
-  /// per call. Errors stop the work for this cycle but never fail the call.
-  pub fn get_pr_records(&mut self) -> PrRecords {
-    let mut pr: PrRecords = self.cache.load_stale("pr_records").unwrap_or_default();
+  /// Race-distance best efforts of every 4.95 km+ run in the athlete's
+  /// history, used to rank race bests. The first calls scan the whole
+  /// activity list (`HISTORY_SCAN_PAGES_PER_CYCLE` pages per call), then each
+  /// call only looks at newer activities. Best efforts already in a per-year
+  /// cache are reused, others are fetched (`MAX_DETAIL_FETCHES_PER_CYCLE` per
+  /// call). Progress is saved as it goes; errors (e.g. rate limit) stop the
+  /// work for this cycle but never fail the call.
+  pub fn get_effort_history(&mut self) -> EffortHistory {
+    let mut history: EffortHistory = self.cache.load_stale("effort_history").unwrap_or_default();
 
-    // `after` moves forward with each page, so it's always page 1. Progress
-    // is saved page by page, so an error (e.g. rate limit) loses nothing.
-    for _ in 0..Self::PR_SCAN_PAGES_PER_CYCLE {
-      let activities = match self.fetch_activities_page(pr.scanned_until, None, 1) {
+    // `after` moves forward with each page, so it's always page 1
+    for _ in 0..Self::HISTORY_SCAN_PAGES_PER_CYCLE {
+      let activities = match self.fetch_activities_page(history.scanned_until, None, 1) {
         Ok(a) => a,
         Err(e) => {
-          log::warn!("Stopped scanning history for personal records: {e}");
+          log::warn!("Stopped scanning activity history: {e}");
           break;
         },
       };
-      log::info!("Scanned {} activities for personal records", activities.len());
+      log::info!("Scanned {} activities of the history", activities.len());
       let mut reached_end = activities.len() < Self::PER_PAGE;
       for a in &activities {
         let Some(start) =
@@ -309,54 +310,66 @@ impl Client {
         else {
           continue;
         };
-        // Strava computes PRs after upload: rescan recent activities later
+        // Strava computes best efforts after upload: rescan recent ones later
         if Utc::now().signed_duration_since(start).num_hours() < 24 {
           reached_end = true;
           break;
         }
-        if a.is_run() && a.pr_count > 0 && a.distance_km() >= 4.95 {
+        if a.is_run() && a.distance_km() >= 4.95 {
           let start_date_local = a.start_date_local.clone().unwrap_or_default();
-          pr.pending.push(PendingRun { id: a.id, start_date_local });
+          history.pending.push(PendingRun { id: a.id, start_date_local });
         }
-        pr.scanned_until = start.timestamp();
+        history.scanned_until = start.timestamp();
       }
-      pr.history_scanned |= reached_end;
-      self.cache.save("pr_records", &pr, None);
+      history.history_scanned |= reached_end;
+      self.cache.save("effort_history", &history, None);
       if reached_end {
         break;
       }
     }
 
-    let fetch_count = pr.pending.len().min(Self::MAX_DETAIL_FETCHES_PER_CYCLE);
-    if fetch_count > 0 {
-      log::info!("Fetching personal records for {fetch_count} of {} runs", pr.pending.len());
-    }
-    for run in pr.pending.clone().into_iter().take(fetch_count) {
-      let detail = match self.get_activity_efforts(run.id) {
-        Ok(d) => d,
-        Err(StravaError::NotFound(_)) => {
-          log::info!("Activity {} was deleted, skipping", run.id);
-          pr.pending.retain(|p| p.id != run.id);
-          continue;
+    let mut year_efforts: HashMap<i32, HashMap<u64, Vec<BestEffort>>> = HashMap::new();
+    let mut fetched = 0;
+    let mut done: Vec<u64> = Vec::new();
+    for run in &history.pending {
+      let year = run.start_date_local.get(..4).and_then(|y| y.parse::<i32>().ok()).unwrap_or(0);
+      let cached =
+        year_efforts.entry(year)
+                    .or_insert_with(|| {
+                      self.cache.for_year(year).load_stale("best_efforts").unwrap_or_default()
+                    })
+                    .get(&run.id)
+                    .cloned();
+      let efforts = match cached {
+        Some(e) => e,
+        None if fetched < Self::MAX_DETAIL_FETCHES_PER_CYCLE => {
+          fetched += 1;
+          match self.get_activity_efforts(run.id) {
+            Ok(d) => d.best_efforts,
+            Err(StravaError::NotFound(_)) => {
+              log::info!("Activity {} was deleted, skipping", run.id);
+              Vec::new()
+            },
+            Err(e) => {
+              log::warn!("Stopped fetching history best efforts: {e}");
+              break;
+            },
+          }
         },
-        Err(e) => {
-          log::warn!("Stopped fetching personal records: {e}");
-          break;
-        },
+        None => continue,
       };
-      for e in detail.best_efforts {
-        if let Some(pr_rank) = e.pr_rank {
-          pr.records.push(PrRecord { name: e.name,
-                                     elapsed_time: e.elapsed_time,
-                                     pr_rank,
-                                     start_date_local: run.start_date_local.clone() });
-        }
-      }
-      pr.pending.retain(|p| p.id != run.id);
+      history.efforts.extend(efforts.into_iter()
+                                    .filter(|e| RACE_EFFORT_NAMES.contains(&e.name.as_str()))
+                                    .map(|e| HistoryEffort { name:             e.name,
+                                                             elapsed_time:     e.elapsed_time,
+                                                             start_date_local: run.start_date_local.clone(), }));
+      done.push(run.id);
     }
+    history.pending.retain(|p| !done.contains(&p.id));
+    log::info!("History best efforts: {} fetched, {} runs left", fetched, history.pending.len());
 
-    self.cache.save("pr_records", &pr, None);
-    pr
+    self.cache.save("effort_history", &history, None);
+    history
   }
 
   /// Paginated fetch of activities in the half-open interval `[after, before)`.

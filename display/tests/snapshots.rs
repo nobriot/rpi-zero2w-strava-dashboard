@@ -133,7 +133,7 @@ fn render_for_entry(entry: &TestEntry) -> (String, RgbImage) {
   let dashboard = strava::stats::compute(&athlete_stats,
                                          &activities,
                                          &strava::stats::RaceEfforts { efforts: best_efforts,
-                                                                       records: None, },
+                                                                       history: None, },
                                          firstname,
                                          true,
                                          2026,

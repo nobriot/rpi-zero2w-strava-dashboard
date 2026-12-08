@@ -1,4 +1,4 @@
-use crate::types::{ActivityTotal, AthleteStats, BestEffort, PrRecord, SummaryActivity};
+use crate::types::{ActivityTotal, AthleteStats, BestEffort, HistoryEffort, SummaryActivity};
 use common::{ActivityHighlight, DashboardStats, LongestBy, RunRaceBest, SportSummary, SportType};
 use std::collections::HashMap;
 
@@ -190,8 +190,8 @@ struct RaceBucket {
 pub struct RaceEfforts {
   /// Best efforts of the year's runs, by activity id
   pub efforts: HashMap<u64, Vec<BestEffort>>,
-  /// All-time Strava records, None until the history scan is complete
-  pub records: Option<Vec<PrRecord>>,
+  /// Race-distance best efforts of the whole history, None until complete
+  pub history: Option<Vec<HistoryEffort>>,
 }
 
 /// Time of one run for a race bucket.
@@ -232,34 +232,43 @@ fn race_time(a: &SummaryActivity,
   }
 }
 
-/// All-time rank (1-3) an estimated time had on the day of `run`, among
-/// Strava's records. Any effort in the top 3 on that day was also a top 3 when
-/// uploaded, so it is in `records`: the rank is 1 + the number of faster
-/// records set before that day. No rank until the records are complete, or
-/// while the run's details are not fetched (Strava may still report a real
-/// effort for it).
-fn estimated_rank(run: &SummaryActivity,
-                  secs: f64,
-                  bucket: &RaceBucket,
-                  race: &RaceEfforts)
-                  -> Option<u8> {
-  let records = race.records.as_ref()?;
+/// All-time rank of `secs` on the day of `run`: 1 + the number of faster
+/// Strava best efforts set before that day.
+fn history_rank(run: &SummaryActivity,
+                secs: f64,
+                bucket: &RaceBucket,
+                history: &[HistoryEffort])
+                -> Option<u32> {
   let date = run.start_date_local.as_deref()?;
-  if !race.efforts.contains_key(&run.id) {
-    return None;
-  }
-  let faster = records.iter()
-                      .filter(|r| {
-                        r.name.eq_ignore_ascii_case(bucket.strava_name)
-                        && r.start_date_local.as_str() < date
-                        && (r.elapsed_time as f64) < secs
+  let faster = history.iter()
+                      .filter(|e| {
+                        e.name.eq_ignore_ascii_case(bucket.strava_name)
+                        && e.start_date_local.as_str() < date
+                        && (e.elapsed_time as f64) < secs
                       })
                       .count();
-  (faster < 3).then_some(faster as u8 + 1)
+  Some(faster as u32 + 1)
 }
 
-/// Fastest run of `activities` per race bucket, with its all-time rank: from
-/// Strava for real best efforts, from Strava's records for estimated ones.
+/// All-time rank of a race best. Once the whole history is fetched, it is
+/// computed from it, for Strava efforts and estimates alike. Before that,
+/// only Strava's own top 3 (`pr_rank`) is known. Runs whose details are not
+/// fetched get no rank: Strava may still report a real effort for them.
+fn all_time_rank(run: &SummaryActivity,
+                 time: &RaceTime,
+                 bucket: &RaceBucket,
+                 race: &RaceEfforts)
+                 -> Option<u32> {
+  match (&race.history, time) {
+    (Some(history), _) if race.efforts.contains_key(&run.id) => {
+      history_rank(run, time.secs(), bucket, history)
+    },
+    (_, RaceTime::Strava { pr_rank, .. }) => pr_rank.map(u32::from),
+    _ => None,
+  }
+}
+
+/// Fastest run of `activities` per race bucket, with its all-time rank.
 fn compute_race_bests(activities: &[SummaryActivity], race: &RaceEfforts) -> Vec<RunRaceBest> {
   RACE_BUCKETS.iter()
               .map(|bucket| {
@@ -276,12 +285,9 @@ fn compute_race_bests(activities: &[SummaryActivity], race: &RaceEfforts) -> Vec
                                        pace:             None,
                                        name:             None,
                                        date:             None,
-                                       pr_rank:          None, };
+                                       all_time_rank:    None, };
                 };
-                let pr_rank = match time {
-                  RaceTime::Strava { pr_rank, .. } => pr_rank,
-                  RaceTime::Estimate { secs } => estimated_rank(run, secs, bucket, race),
-                };
+                let all_time_rank = all_time_rank(run, &time, bucket, race);
                 let time_secs = time.secs();
                 let total_pace_secs = (time_secs / bucket.target_km).round() as u32;
                 let pace = format!("{}:{:02} /km", total_pace_secs / 60, total_pace_secs % 60);
@@ -295,7 +301,7 @@ fn compute_race_bests(activities: &[SummaryActivity], race: &RaceEfforts) -> Vec
                                             .clone()
                                             .unwrap_or_else(|| "Unnamed".to_string())),
                               date: Some(format_date(&run.start_date_local)),
-                              pr_rank }
+                              all_time_rank }
               })
               .collect()
 }
@@ -325,8 +331,7 @@ mod tests {
                       map: None,
                       commute: false,
                       private: false,
-                      kudos_count: 0,
-                      pr_count: 0 }
+                      kudos_count: 0 }
   }
 
   #[test]
@@ -394,14 +399,14 @@ mod tests {
                                 ..make_run(10_000.0, 3000, "Tempo", "2026-03-01") };
     let efforts =
       HashMap::from([(1, vec![effort("5K", 1400, Some(2)), effort("10K", 2950, None)])]);
-    let results = compute_race_bests(&[run], &RaceEfforts { efforts, records: None });
+    let results = compute_race_bests(&[run], &RaceEfforts { efforts, history: None });
 
     let five_k = results.iter().find(|r| r.label == "5K").unwrap();
     assert_eq!(five_k.moving_time_secs, Some(1400));
-    assert_eq!(five_k.pr_rank, Some(2));
+    assert_eq!(five_k.all_time_rank, Some(2));
     let ten_k = results.iter().find(|r| r.label == "10K").unwrap();
     assert_eq!(ten_k.moving_time_secs, Some(2950));
-    assert_eq!(ten_k.pr_rank, None);
+    assert_eq!(ten_k.all_time_rank, None);
   }
 
   #[test]
@@ -413,12 +418,12 @@ mod tests {
     let efforts = HashMap::from([(1, vec![effort("5K", 1500, None)]),
                                  (2,
                                   vec![effort("5K", 1450, Some(1)), effort("10K", 3100, None)])]);
-    let results = compute_race_bests(&[five, ten], &RaceEfforts { efforts, records: None });
+    let results = compute_race_bests(&[five, ten], &RaceEfforts { efforts, history: None });
     let five_k = results.iter().find(|r| r.label == "5K").unwrap();
 
     assert_eq!(five_k.name.as_deref(), Some("Race"));
     assert_eq!(five_k.moving_time_secs, Some(1450));
-    assert_eq!(five_k.pr_rank, Some(1));
+    assert_eq!(five_k.all_time_rank, Some(1));
   }
 
   #[test]
@@ -429,7 +434,7 @@ mod tests {
                                       ..make_run(5_000.0, 1500, "Treadmill", "2026-03-02") };
     let efforts = HashMap::from([(1, vec![effort("5K", 1600, Some(3))]), (2, vec![])]);
     let results =
-      compute_race_bests(&[fetched, treadmill], &RaceEfforts { efforts, records: None });
+      compute_race_bests(&[fetched, treadmill], &RaceEfforts { efforts, history: None });
     let five_k = results.iter().find(|r| r.label == "5K").unwrap();
 
     assert_eq!(five_k.name.as_deref(), Some("Treadmill"));
@@ -440,11 +445,10 @@ mod tests {
                       ..make_run(distance_m, moving_time, &format!("Run {id}"), date) }
   }
 
-  fn record(elapsed_time: u32, pr_rank: u8, date: &str) -> PrRecord {
-    PrRecord { name: "5K".to_string(),
-               elapsed_time,
-               pr_rank,
-               start_date_local: format!("{date}T08:00:00Z") }
+  fn past(name: &str, elapsed_time: u32, date: &str) -> HistoryEffort {
+    HistoryEffort { name: name.to_string(),
+                    elapsed_time,
+                    start_date_local: format!("{date}T08:00:00Z") }
   }
 
   /// A 4.98 km race in 17:57 (18:01 for 5K): Strava reports no 5K for it
@@ -457,48 +461,67 @@ mod tests {
     let (near, mut efforts) = near_five_k();
     let longer = with_id(2, 6_087.0, 1379, "2026-11-22");
     efforts.insert(2, vec![effort("5K", 1134, None)]);
-    let results = compute_race_bests(&[near, longer], &RaceEfforts { efforts, records: None });
+    let results = compute_race_bests(&[near, longer], &RaceEfforts { efforts, history: None });
     let five_k = results.iter().find(|r| r.label == "5K").unwrap();
 
     assert_eq!(five_k.name.as_deref(), Some("Run 1"));
     assert_eq!(five_k.moving_time_secs, Some(1081));
-    assert_eq!(five_k.pr_rank, None);
+    assert_eq!(five_k.all_time_rank, None, "unknown until the history is complete");
   }
 
   #[test]
-  fn test_estimated_rank_against_records() {
+  fn test_estimate_ranked_against_history() {
     let (near, efforts) = near_five_k();
-    let records = vec![record(1070, 1, "2023-05-01"),
-                       record(1075, 1, "2024-02-25"),
-                       record(1090, 2, "2024-06-01"),
+    let history = vec![past("5K", 1070, "2019-05-01"),
+                       past("5K", 1075, "2023-02-25"),
+                       past("5K", 1090, "2024-06-01"),
+                       past("10K", 1000, "2024-06-01"),
                        // Set after the race: doesn't count
-                       record(1000, 1, "2026-06-01")];
+                       past("5K", 1000, "2026-06-01")];
     let results = compute_race_bests(&[near], &RaceEfforts { efforts,
-                                                             records: Some(records) });
+                                                             history: Some(history) });
 
-    assert_eq!(results[0].pr_rank, Some(3));
+    assert_eq!(results[0].all_time_rank, Some(3));
   }
 
   #[test]
-  fn test_estimated_rank_none_behind_three_records() {
+  fn test_rank_beyond_top_3() {
     let (near, efforts) = near_five_k();
-    let records = vec![record(1000, 1, "2019-05-01"),
-                       record(1010, 1, "2019-06-01"),
-                       record(1020, 3, "2020-06-01")];
+    let history = (0..6).map(|i| past("5K", 1000 + i, "2019-05-01")).collect();
     let results = compute_race_bests(&[near], &RaceEfforts { efforts,
-                                                             records: Some(records) });
+                                                             history: Some(history) });
 
-    assert_eq!(results[0].pr_rank, None);
+    assert_eq!(results[0].all_time_rank, Some(7));
+  }
+
+  #[test]
+  fn test_history_rank_overrides_strava_pr_rank() {
+    let run = with_id(1, 5_000.0, 1200, "2026-03-01");
+    let efforts = HashMap::from([(1, vec![effort("5K", 1200, None)])]);
+    let history = vec![past("5K", 1100, "2020-01-01"), past("5K", 1150, "2021-01-01")];
+    let results = compute_race_bests(&[run], &RaceEfforts { efforts,
+                                                            history: Some(history) });
+
+    assert_eq!(results[0].all_time_rank, Some(3));
+  }
+
+  #[test]
+  fn test_strava_top_3_shown_before_history_complete() {
+    let run = with_id(1, 5_000.0, 1200, "2026-03-01");
+    let efforts = HashMap::from([(1, vec![effort("5K", 1200, Some(2))])]);
+    let results = compute_race_bests(&[run], &RaceEfforts { efforts, history: None });
+
+    assert_eq!(results[0].all_time_rank, Some(2));
   }
 
   #[test]
   fn test_unfetched_estimate_gets_no_rank() {
     let (near, _) = near_five_k();
     let results = compute_race_bests(&[near], &RaceEfforts { efforts: HashMap::new(),
-                                                             records: Some(vec![]), });
+                                                             history: Some(vec![]), });
 
     assert_eq!(results[0].moving_time_secs, Some(1081));
-    assert_eq!(results[0].pr_rank, None);
+    assert_eq!(results[0].all_time_rank, None);
   }
 
   fn make_ride(distance_m: f64, moving_time: u32, name: &str, date: &str) -> SummaryActivity {

@@ -67,10 +67,6 @@ pub struct SummaryActivity {
   /// The number of kudos received
   #[serde(default)]
   pub kudos_count: u32,
-
-  /// Number of personal records set (all-time top 3 best efforts)
-  #[serde(default)]
-  pub pr_count: u32,
 }
 
 /// Map data from a Strava activity, containing an encoded polyline.

@@ -24,38 +24,40 @@ pub struct ActivityEfforts {
   pub best_efforts: Vec<BestEffort>,
 }
 
-/// A best effort that was an all-time top 3 when uploaded.
+/// Strava best effort names kept in the effort history (FASTEST distances).
+pub const RACE_EFFORT_NAMES: [&str; 3] = ["5K", "10K", "Half-Marathon"];
+
+/// A race-distance best effort from the athlete's whole history.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PrRecord {
-  /// Strava name, e.g. "5K"
+pub struct HistoryEffort {
+  /// Strava name, one of `RACE_EFFORT_NAMES`
   pub name:             String,
   pub elapsed_time:     u32,
-  pub pr_rank:          u8,
   pub start_date_local: String,
 }
 
-/// A run with personal records whose details are not fetched yet.
+/// A run whose best efforts are not in the history yet.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingRun {
   pub id:               u64,
   pub start_date_local: String,
 }
 
-/// All-time Strava records, built by scanning the whole activity history
-/// once, then incrementally.
+/// Race-distance best efforts of every run in the athlete's history, built
+/// once by scanning the whole activity list, then incrementally.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct PrRecords {
+pub struct EffortHistory {
   /// Start time (unix) of the last scanned activity
   pub scanned_until:   i64,
   /// True once the scan reached the most recent activities
   pub history_scanned: bool,
   pub pending:         Vec<PendingRun>,
-  pub records:         Vec<PrRecord>,
+  pub efforts:         Vec<HistoryEffort>,
 }
 
-impl PrRecords {
-  /// The records, once complete enough to rank against.
-  pub fn complete(&self) -> Option<&[PrRecord]> {
-    (self.history_scanned && self.pending.is_empty()).then_some(self.records.as_slice())
+impl EffortHistory {
+  /// The efforts, once the whole history is fetched.
+  pub fn complete(&self) -> Option<&[HistoryEffort]> {
+    (self.history_scanned && self.pending.is_empty()).then_some(self.efforts.as_slice())
   }
 }

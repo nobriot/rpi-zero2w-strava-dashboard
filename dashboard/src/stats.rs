@@ -74,13 +74,14 @@ fn try_fresh_cache(client_id: &str,
     log::info!("Best efforts incomplete, going online");
     return None;
   }
-  let pr_records: strava::types::PrRecords = cache.load_stale("pr_records").unwrap_or_default();
-  let Some(records) = pr_records.complete() else {
-    log::info!("Personal records incomplete, going online");
+  let history: strava::types::EffortHistory =
+    cache.load_stale("effort_history").unwrap_or_default();
+  let Some(history) = history.complete() else {
+    log::info!("Effort history incomplete, going online");
     return None;
   };
   let race = strava::stats::RaceEfforts { efforts: best_efforts,
-                                          records: Some(records.to_vec()), };
+                                          history: Some(history.to_vec()), };
   let stats: strava::types::AthleteStats = if year == Utc::now().year() {
     cache.load("stats")?
   } else {
@@ -133,8 +134,18 @@ fn fetch_online(config: &mut Config,
 
   let activities = c.get_activities_for_year(year)?;
   log::debug!("Fetched {} activities", activities.len());
-  let race = strava::stats::RaceEfforts { efforts: c.get_best_efforts(year, &activities),
-                                          records: c.get_pr_records().complete().map(<[_]>::to_vec), };
+  // This year's runs first; the whole history is synced in later cycles
+  let efforts = c.get_best_efforts(year, &activities);
+  let history: strava::types::EffortHistory =
+    if strava::client::runs_missing_best_efforts(&activities, &efforts).is_empty() {
+      c.get_effort_history()
+    } else {
+      strava::cache::Cache::new().for_athlete(athlete.id)
+                                 .load_stale("effort_history")
+                                 .unwrap_or_default()
+    };
+  let race = strava::stats::RaceEfforts { efforts,
+                                          history: history.complete().map(<[_]>::to_vec) };
 
   let stats = if year == Utc::now().year() {
     log::debug!("Getting athlete stats");
@@ -185,12 +196,12 @@ fn fetch_from_stale_cache(client_id: &str,
 
   let activities: Vec<strava::types::SummaryActivity> =
     athlete_cache.for_year(year).load_stale("activities").unwrap_or_default();
-  let pr_records: strava::types::PrRecords =
-    athlete_cache.load_stale("pr_records").unwrap_or_default();
+  let history: strava::types::EffortHistory =
+    athlete_cache.load_stale("effort_history").unwrap_or_default();
   let race = strava::stats::RaceEfforts { efforts: athlete_cache.for_year(year)
                                                                 .load_stale("best_efforts")
                                                                 .unwrap_or_default(),
-                                          records: pr_records.complete().map(<[_]>::to_vec), };
+                                          history: history.complete().map(<[_]>::to_vec), };
 
   let stats: strava::types::AthleteStats = if year == Utc::now().year() {
     athlete_cache.load_stale("stats").unwrap_or_default()

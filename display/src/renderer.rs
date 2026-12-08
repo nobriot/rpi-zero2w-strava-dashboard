@@ -1105,7 +1105,7 @@ fn draw_fastest_entries(img: &mut RgbImage,
         draw_text_mut(img, BLACK, suffix_x, y + s.i(2), detail_sz, font, &suffix);
         line_end = suffix_x + measure_text_width(font, detail_sz, &suffix) as i32;
       }
-      if let Some(rank @ 1..=3) = rb.pr_rank
+      if let Some(rank @ 1..=3) = rb.all_time_rank
          && show_all_time_rank
       {
         draw_medal(img, font_bold, line_end + s.i(10), y + s.i(1), rank, s);
@@ -1134,7 +1134,7 @@ fn draw_fastest_entries(img: &mut RgbImage,
 
 /// Draw a small all-time rank medal (ribbon + yellow disc with the rank
 /// digit), with its top-left corner at (x, y). About one text line tall.
-fn draw_medal(img: &mut RgbImage, font_bold: &FontRef, x: i32, y: i32, rank: u8, s: Scale) {
+fn draw_medal(img: &mut RgbImage, font_bold: &FontRef, x: i32, y: i32, rank: u32, s: Scale) {
   let r = s.i(8);
   let cx = x + r;
   let cy = y + s.i(13);

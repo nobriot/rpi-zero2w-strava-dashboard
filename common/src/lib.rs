@@ -46,9 +46,9 @@ pub struct RunRaceBest {
   pub pace:             Option<String>,
   pub name:             Option<String>,
   pub date:             Option<String>,
-  /// All-time rank (1-3) of this effort on Strava, None when unknown or
-  /// outside the top 3
-  pub pr_rank:          Option<u8>,
+  /// All-time rank on the day of the effort (1 = fastest ever), None while
+  /// unknown
+  pub all_time_rank:    Option<u32>,
 }
 
 /// All the stats we want to display on the dashboard.
@@ -179,9 +179,9 @@ impl DashboardStats {
       println!("🏁 Running Race Bests:");
       for rb in &self.run_race_bests {
         if let Some(ref pace) = rb.pace {
-          let rank = match rb.pr_rank {
+          let rank = match rb.all_time_rank {
             Some(r) => format!("#{r}"),
-            None => "not top 3 / unknown".to_string(),
+            None => "unknown".to_string(),
           };
           println!("  {} {} — \"{}\" ({}) · all-time rank: {}",
                    rb.label,
