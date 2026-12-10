@@ -792,20 +792,31 @@ fn draw_goal_bar(img: &mut RgbImage,
 
   // Right: flag + goal (green when reached)
   let goal_reached = ytd_km >= goal;
-  let flag_color = if goal_reached { GREEN } else { BLACK };
+  // Reached: bold text and a doubled flag so the green stays readable on
+  // e-paper
+  let (flag_color, goal_font) = if goal_reached { (GREEN, font_bold) } else { (BLACK, font) };
   let goal_text = format!("{:.0}km", goal);
   let goal_scale = PxScale::from(goal_font_sz);
-  let goal_w = measure_text_width(font, goal_scale, &goal_text) as i32;
+  let goal_w = measure_text_width(goal_font, goal_scale, &goal_text) as i32;
   let flag_scale = PxScale::from(flag_font_sz);
   let flag_w = measure_text_width(font_symbol, flag_scale, "\u{F11E} ") as i32;
   let flag_x = x + bar_w as i32 - goal_w - flag_w - s.i(4);
   draw_text_mut(img, flag_color, flag_x, y + s.i(1), flag_scale, font_symbol, "\u{F11E} ");
+  if goal_reached {
+    draw_text_mut(img,
+                  flag_color,
+                  flag_x + s.i(1),
+                  y + s.i(1),
+                  flag_scale,
+                  font_symbol,
+                  "\u{F11E} ");
+  }
   draw_text_mut(img,
                 flag_color,
                 x + bar_w as i32 - goal_w,
                 y + s.i(3),
                 goal_scale,
-                font,
+                goal_font,
                 &goal_text);
 
   // Center: time + count (condensed for narrow bars)
